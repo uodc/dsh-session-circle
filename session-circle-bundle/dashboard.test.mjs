@@ -13,7 +13,7 @@ test('workspace row selects the captured cold session; changing circle and confi
   const src=await readFile(new URL('./client.js',import.meta.url),'utf8');let bundle,menu,page,nav,state=[],cursor=0;const calls=[],retains=[];
   const data={sessions:[{id:'a',title:'Active',name:'开发',code:'111111111111111111',history:[]},{id:'b',title:'Other',name:'测试',code:'222222222222222222',history:[]}],rooms:[{code:'111111111111111111',name:'研发',memberCount:1,members:[{id:'a',name:'开发',archived:false}]},{code:'222222222222222222',name:'发布',memberCount:1,members:[{id:'b',name:'测试',archived:false}]}],roomCount:2,pending:0};
   const React={createElement:(type,props,...children)=>({type,props:props||{},children}),useSyncExternalStore:(_,get)=>get(),useCallback:fn=>fn,useState:init=>{const i=cursor++;if(!(i in state))state[i]=init;return [state[i],x=>{state[i]=x;}];},useEffect(){},useReducer:()=>[0,()=>{}],useRef:x=>({current:x})};
-  let authorized=true;const writes=[];vm.runInNewContext(src,{URL,document:{baseURI:'http://fixture/'},fetch:async(_url,opts)=>{if(opts.method==='POST'){writes.push(JSON.parse(opts.body));return {ok:true,json:async()=>({code:'333333333333333333',name:'第三圈'})};}assert.equal(opts.method,'HEAD');return {ok:authorized};},window:{__ModuleLoader__:{load:b=>bundle=b}}});const ctx={contextMenus:{register:m=>{menu=m;return()=>{};}},workspaces:{list:{getSnapshot:()=>({archivedSessionIds:['arch']})}},remoteAccess:{source:(_,id)=>({getSnapshot:()=>id!=='denied'})},locale:{register:()=>()=>{},bind:()=>k=>k},layout:{selectPanel:id=>nav=id},effect:f=>f(),slots:{inject:(_,f)=>f(),register:(d,c)=>{if(d.name==='main')page=c;return()=>{};}},sessions:{using:async(id,_,f)=>{retains.push(id);return f({binding:{session:{getSnapshot:()=>({openState:'open'})}}});}},remote:{commands:{execute:async(...v)=>{calls.push(v);return {ok:true,value:{result:{kind:'success'}}};}}}};
+  let authorized=true;const writes=[];vm.runInNewContext(src,{URL,document:{baseURI:'http://fixture/'},fetch:async(_url,opts)=>{if(opts.method==='POST'){writes.push(JSON.parse(opts.body));return {ok:true,json:async()=>({code:'333333333333333333',name:'第三圈'})};}assert.equal(opts.method,'HEAD');return {ok:authorized};},window:{__ModuleLoader__:{load:b=>bundle=b}}});const opened=[];const ctx={uiWorkspace:{openSession:id=>opened.push(id)},contextMenus:{register:m=>{menu=m;return()=>{};}},workspaces:{list:{getSnapshot:()=>({archivedSessionIds:['arch']})}},remoteAccess:{source:(_,id)=>({getSnapshot:()=>id!=='denied'})},locale:{register:()=>()=>{},bind:()=>k=>k},layout:{selectPanel:id=>nav=id},effect:f=>f(),slots:{inject:(_,f)=>f(),register:(d,c)=>{if(d.name==='main')page=c;return()=>{};}},sessions:{using:async(id,_,f)=>{retains.push(id);return f({binding:{session:{getSnapshot:()=>({openState:'open'})}}});}},remote:{commands:{execute:async(...v)=>{calls.push(v);return {ok:true,value:{result:{kind:'success'}}};}}}};
   bundle.factory(()=>React).apply(ctx);assert.equal(menu.target,'session');assert.equal((await menu.resolve({sessionId:'arch'})).length,0);assert.equal((await menu.resolve({sessionId:'denied'})).length,0);authorized=false;assert.equal((await menu.resolve({sessionId:'cold'})).length,0);authorized=true;(await menu.resolve({sessionId:'cold',displayTitle:'历史会话'}))[0].run();assert.equal(nav,'session-circle');assert.equal(retains.length,0);
   const catalog=Object.fromEntries(['a','b','cold','sub','arch'].map(id=>[id,{id,title:id,origin:id==='sub'?'subagent':undefined}]));const props={useSessions:fn=>fn({byId:catalog}),useWorkspaces:fn=>fn({archivedSessionIds:['arch']})};
   function render(){cursor=0;const entry=page(props);assert.equal(entry.props.target.id,'cold');const tree=entry.type(entry.props);function flatten(n){return !n||typeof n!=='object'?[]:[n,...n.children.flatMap(flatten)];}return flatten(tree);}
@@ -27,4 +27,38 @@ test('workspace row selects the captured cold session; changing circle and confi
   const rosters=nodes.filter(x=>x.props.className==='dsc-roster');assert.equal(rosters.length,1);assert.match(text(rosters[0]),/开发/);
   nodes.find(n=>n.type==='button'&&text(n).includes('发布')).props.onClick();nodes=ordinary();assert.match(text(nodes.find(x=>x.props.className==='dsc-roster')),/测试/);
   const create=nodes.find(n=>n.type==='button'&&text(n)==='newRoom');assert.equal(create.props.disabled,false);create.props.onClick();nodes=ordinary();nodes.find(n=>n.props['aria-label']==='circleName').props.onChange({target:{value:'第三圈'}});await ordinary().find(n=>n.type==='form').props.onSubmit({preventDefault(){}});assert.deepEqual(writes,[{action:'create',name:'第三圈'}]);assert.equal(calls.length,1);
+});
+
+test('a session already in a group opens that group; members can open their session',async()=>{
+  const src=await readFile(new URL('./client.js',import.meta.url),'utf8');
+  let bundle,page,state=[],cursor=0;const opened=[];
+  const React={createElement:(t,p,...c)=>({type:t,props:p||{},children:c}),useSyncExternalStore:(_,g)=>g(),
+    useCallback:fn=>fn,useState:init=>{const i=cursor++;if(!(i in state))state[i]=init;return [state[i],x=>{state[i]=x;}];},
+    useEffect(){},useReducer:()=>[0,()=>{}],useRef:x=>({current:x})};
+  vm.runInNewContext(src,{URL,document:{baseURI:'http://fixture/'},fetch:async()=>({ok:false}),window:{__ModuleLoader__:{load:b=>bundle=b}}});
+  const ctx={uiWorkspace:{openSession:id=>opened.push(id)},contextMenus:{register:()=>()=>{}},
+    workspaces:{list:{getSnapshot:()=>({archivedSessionIds:[]})}},remoteAccess:{source:()=>({getSnapshot:()=>true})},
+    locale:{register:()=>()=>{},bind:()=>k=>k},layout:{selectPanel:()=>{}},effect:f=>f(),
+    slots:{inject:(_,f)=>f(),register:(d,c)=>{if(d.name==='main')page=c;return()=>{};}},
+    sessions:{using:async()=>{}},remote:{commands:{execute:async()=>({ok:false})}}};
+  bundle.factory(()=>React).apply(ctx);
+  const data={sessions:[{id:'mine',title:'我的会话',name:'阿明',code:'111111111111111111',history:[]},
+    {id:'peer',title:'另一位',name:'小北',code:'111111111111111111',history:[]}],
+    rooms:[{code:'111111111111111111',name:'研发',memberCount:2,members:[{id:'mine',name:'阿明',archived:false},{id:'peer',name:'小北',archived:false}]}],pending:0};
+  const catalog={mine:{id:'mine',title:'我的会话'},peer:{id:'peer',title:'另一位'}};
+  const props={useSessions:fn=>fn({byId:catalog}),useWorkspaces:fn=>fn({archivedSessionIds:[]})};
+  function flatten(n){return !n||typeof n!=='object'?[]:[n,...n.children.flatMap(flatten)];}
+  // Right-clicked session already belongs to 研发: the dashboard opens it instead of a picker.
+  cursor=0;state=[];const entry=page({...props,target:{id:'mine',title:'我的会话',serial:1}});
+  cursor=0;const tree=entry.type(entry.props);state[1]=data;
+  cursor=0;const nodes=flatten(entry.type(entry.props));
+  const text=n=>typeof n==='string'?n:!n||typeof n!=='object'?'':n.children.map(text).join(' ');
+  assert.equal(nodes.some(n=>n.props.className==='dsc-card'&&n.props['aria-label']==='room'),true);
+  assert.match(text(nodes.find(n=>n.props.className==='dsc-dir')),/研发/);
+  // Open-session action is offered for live members and reaches the workspace service.
+  const open=nodes.find(n=>n.type==='button'&&text(n)==='openSession');
+  assert.ok(open,'expected an open-session button');
+  open.props.onClick();
+  assert.deepEqual(opened,['mine']);
+  assert.equal(nodes.filter(n=>n.type==='button'&&text(n)==='openSession').length,2);
 });

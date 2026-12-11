@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       idle:'空闲',running:'运行中',unknown:'未知',recent:'最近问答',emptyHistory:'还没有问答。',
       from:'来自',to:'问',saved:'交流群已更新。',deleted:'交流群已删除。',joined:'已加入交流群。',left:'已移出成员。',
       copied:'邀请码已复制。',copyFail:'请手动复制邀请码：',backendOld:'请完整重启 DSH 以加载新版交流群服务。',
-      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',archived:'已归档',removed:'已移出成员。',
+      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',openSession:'打开会话',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',archived:'已归档',removed:'已移出成员。',
       hiddenMembers:'另有 %n 个成员已归档或不可用，暂时收不到消息。',
       pickCircle:'把它加入交流群',already:'这个会话已在交流群中。',missing:'这个会话已归档、已删除或不可用。',
       menuJoin:'加入交流群',menuTarget:'目标会话',choose:'选择交流群',roomHelp:'新建为空群，不会移动任何会话。',
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       idle:'Idle',running:'Running',unknown:'Unknown',recent:'Recent questions',emptyHistory:'No questions yet.',
       from:'From',to:'To',saved:'Group updated.',deleted:'Group deleted.',joined:'Joined the group.',left:'Member removed.',
       copied:'Invite code copied.',copyFail:'Copy this code manually: ',backendOld:'Restart DSH to load the updated group service.',
-      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',archived:'Archived',removed:'Member removed.',
+      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',openSession:'Open session',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',archived:'Archived',removed:'Member removed.',
       hiddenMembers:'%n member(s) are archived or unavailable and cannot receive messages.',
       pickCircle:'Add it to a group',already:'This session is already in a group.',missing:'This session is archived, deleted, or unavailable.',
       menuJoin:'Join a group',menuTarget:'Session',choose:'Choose a group',roomHelp:'New groups start empty; no session is moved.',
@@ -167,7 +167,7 @@ window.__ModuleLoader__.load({
         ...[ [5,7],[19,7],[12,18] ].map(([cx,cy])=>h('circle',{key:cx,cx,cy,r:2.6})));
     }
 
-    return {inject:['slots','locale','remote','remote.commands','sessions','layout','contextMenus','remoteAccess','workspaces'],apply(ctx){
+    return {inject:['slots','locale','remote','remote.commands','sessions','layout','contextMenus','remoteAccess','workspaces','uiWorkspace'],apply(ctx){
       ctx.effect(()=>ctx.locale.register(NS,{en,zh}));
       const t=ctx.locale.bind(NS);
 
@@ -244,7 +244,11 @@ window.__ModuleLoader__.load({
         for(const id of archived)byId.delete(id);
 
         const list=[...byId.values()], me=byId.get(selected), rooms=data?.rooms||[];
-        const room=rooms.find(r=>r.code===roomId)||(!roomId?rooms[0]:null);
+        // A right-clicked session that already belongs somewhere opens that group instead
+        // of showing an empty picker, with a floating note explaining why.
+        const groupedCode=guided&&data?(byId.get(target?.id||selected)?.code||''):'';
+
+        const room=rooms.find(r=>r.code===(roomId||groupedCode))||(!(roomId||groupedCode)?rooms[0]:null);
         // Host membership is authoritative: it also carries archived sessions that no
         // longer appear in the workspace catalog, and those must remain removable.
         const roster=room
@@ -320,6 +324,19 @@ window.__ModuleLoader__.load({
         }
 
         const pretty=x=>`${x.title||t('unnamed')} · ${x.id.slice(-8)}`;
+
+        R.useEffect(()=>{
+          if(!groupedCode)return;
+          setRoom(groupedCode);
+          if(target)consumed=target;
+          G(false);
+          say(t('already'));
+        },[groupedCode]);
+
+        function openSession(id){
+          try{ctx.uiWorkspace.openSession(id);}
+          catch(err){say(err.message||t('missing'),'bad');}
+        }
 
         async function command(line){
           if(!me||lock.current)return;
@@ -440,6 +457,7 @@ window.__ModuleLoader__.load({
                 ? h('span',{className:'dsc-badge'},t('archived'))
                 : h('span',{className:'dsc-badge '+(x.status==='running'?'busy':'')},t(['running','idle'].includes(x.status)?x.status:'unknown')),
               act(
+                !x.archived&&h('button',{type:'button',disabled:busy,onClick:()=>openSession(x.id)},t('openSession')),
                 !x.archived&&h('button',{type:'button','aria-expanded':inspecting,disabled:busy,onClick:()=>{S(x.id);setMode(inspecting?'':'member');}},t('recent')),
                 h('button',{type:'button',disabled:busy,onClick:()=>{S(x.id);setMode('remove');}},t('leaveMember')))),
             inspecting&&renderHistory(x),
@@ -510,8 +528,8 @@ window.__ModuleLoader__.load({
             !data&&!error&&h('p',{className:'dsc-note'},t('loading')),
             renderStats(),
             renderRoomForm(),
-            renderGuided(),
-            !guided&&renderDashboard(),
+            guided&&!groupedCode&&renderGuided(),
+            (!guided||groupedCode)&&renderDashboard(),
             data&&h('p',{className:'dsc-note'},t('ownerNote'))),
           toast&&h('div',{className:'dsc-toast '+(toast.kind==='bad'?'bad':'good'),role:'status',key:toast.id},toast.text));
       }
