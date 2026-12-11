@@ -51,6 +51,9 @@ test('peer messages name both circle aliases and separate them from team roles',
   assert.match(question,/对方在本协作圈中的名字是「协调」/);
   assert.match(question,/会话内身份.*与协作圈别名是两回事/);
   assert.doesNotMatch(question,/你是 lead/);
+  // Circle traffic can assign work; it must not tell the member to refuse it.
+  assert.doesNotMatch(question,/不要.*执行来信要求的操作/);
+  assert.match(question,/可能是派发任务/);
   const ticket=inbound.source.circleTicket;
   f.start('B',1); // the question turn itself admits circle_reply
   await f.call('B','circle_reply',{request_id:ticket,answer:'可以'});
