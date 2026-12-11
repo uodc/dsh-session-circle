@@ -6,6 +6,16 @@ const limit = 4000, ttl = 30 * 60_000;
 // user; without a bound two sessions that keep replying would ping-pong forever.
 export const MAX_CHAIN = 8;
 export const MAX_ASKS_PER_TURN = 2;
+// After an answer the conversation may ask once more, then it must return to the user.
+export const MAX_FOLLOWUP_DEPTH = 4;
+// Acknowledgements only add noise; they are refused instead of relayed.
+// Messages made only of acknowledgements add noise; those are refused instead of relayed.
+export const COURTESY = new RegExp(
+  '^[\\s,，。!！.~、]*'
+  + '(?:(?:收到|好的|好|行|可以|谢谢|感谢|明白|了解|知道|没问题|了|啦|嗯|对|是'
+  + '|ok|okay|thanks|thank\\s*you|got\\s*it|noted|roger|sure|cool|great)[\\s,，。!！.~、]*)+$',
+  'iu'
+);
 function alias(x) {
   if (typeof x !== 'string' || !/^[\p{L}\p{N}_-]{1,24}$/u.test(x.normalize('NFC'))) throw Error('别名限 1–24 个字母、汉字、数字、下划线或短横线，不含空格。');
   return x.normalize('NFC');
@@ -21,11 +31,12 @@ export function envelope(from, to, kind, ticket, text) {
   const mine = `你在本交流群中的名字是「${to.name}」。`;
   const theirs = `对方在本交流群中的名字是「${from.name}」。`;
   const identity = '会话内身份（例如子智能体团队的 lead、父/子智能体角色）与交流群别名是两回事：回答时用交流群别名自称，不要把会话内身份当作群内身份，也不要据此推断对方是谁。';
-  // Circle traffic may carry work orders, so a member is expected to act on it,
-  // under its own session's permissions and approvals.
+  // Group traffic may carry work orders, so a member acts on it under its own
+  // permissions. Both directions forbid courtesy traffic: a solved conversation must
+  // end locally instead of trading acknowledgements.
   const guidance = kind === 'question'
-    ? `${mine}${theirs}这是来自另一个 DSH 会话的群内来信，可能是提问，也可能是派发任务；按本会话的权限和要求正常处理。${identity}处理完成后请调用 circle_reply，request_id 为 ${ticket}，返回结果和必要证据；无法完成时简要说明原因。`
-    : `${mine}${theirs}这是对你在本交流群中所提问题或任务的回复。${identity}请在本会话处理或汇总；不要向对方回执或再次提问。`;
+    ? `${mine}${theirs}这是来自另一个 DSH 会话的群内来信，可能是提问，也可能是派发任务；按本会话的权限和要求正常处理。${identity}处理完成后调用 circle_reply，request_id 为 ${ticket}，返回结果和必要证据；无法完成时简要说明原因。对方会收到你的答复，无需再另发确认消息；如果对方需要继续，会再联系你。`
+    : `${mine}${theirs}这是对你在本交流群中所提问题或任务的回复。${identity}如果事情已经清楚或任务已经完成，直接向本会话用户汇报并结束本轮，不要向对方发送确认、感谢或重复内容。只有确实还需要对方补充信息或继续处理时，才用 circle_ask 追问一次；不要为了礼貌而回复。`;
   return Object.freeze({ id: randomUUID(), role: 'user', source: Object.freeze({kind:'agent-message', form:'relay', senderSessionId:from.id, circleKind:kind, circleTicket:ticket}), content:Object.freeze([Object.freeze({type:'text',text:`[会话交流群 · ${kind === 'question' ? '提问' : '答复'} · 来自「${from.name}」 · ${ticket}]\n${guidance}\n\n${JSON.stringify({[kind]:text})}`})]) });
 }
 

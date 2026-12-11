@@ -117,3 +117,20 @@ test('one peer turn sends at most two questions and a long chain stops for the u
   for(let i=0;i<8;i++) s.ask(i%2?'y':'x',i%2?'X':'Y','ping',i);
   assert.throws(()=>s.ask('x','Y','too deep',8),/已经来回 8 次/);
 });
+
+test('a solved conversation may not trade acknowledgements',async()=>{
+  const f=setup();group(f);
+  await f.call('A','circle_ask',{to:'前端',question:'任务做完了吗'});
+  const q=f.start('B',1);
+  await f.call('B','circle_reply',{request_id:q.source.circleTicket,answer:'做完了'});
+  f.end('B',1);
+  f.start('A',2); // the answer arrives as a peer turn
+  for(const text of ['收到','谢谢','好的，收到！','thanks','OK','明白了']){
+    await assert.rejects(f.call('A','circle_ask',{to:'前端',question:text}),/不需要再发送确认|只有确实还需要/);
+  }
+  assert.equal(f.agents.get('B').queue.length,0);
+  // A genuine follow-up is still allowed once, then the conversation must stop.
+  await f.call('A','circle_ask',{to:'前端',question:'那日志文件放在哪个目录？'});
+  assert.equal(f.agents.get('B').queue.length,1);
+  await assert.rejects(f.call('A','circle_ask',{to:'前端',question:'再问一个'}),/本轮只允许追问一次/);
+});

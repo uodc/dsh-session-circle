@@ -1,4 +1,4 @@
-import { Circle, MAX_ASKS_PER_TURN, MAX_CHAIN } from './circle.js';
+import { Circle, COURTESY, MAX_ASKS_PER_TURN, MAX_CHAIN, MAX_FOLLOWUP_DEPTH } from './circle.js';
 import { installDashboard } from './dashboard.js';
 import { fileStore, profileDirFrom, stateFile } from './store.js';
 
@@ -50,7 +50,11 @@ export function apply(ctx) {
   tool('circle_ask','Ask one named member of your session group: a question, a follow-up, or a work request. It wakes a separate session, which acts under its own permissions. The reply comes back asynchronously, so end the turn instead of polling.',{to:'Group alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},()=>true,(id,a)=>{
     const peer=active.get(id);
     if(peer){
-      if(peer.asks>=MAX_ASKS_PER_TURN)throw Error(`本轮已经发出 ${MAX_ASKS_PER_TURN} 个问题，请先结束这一轮，等对方回复后再继续。`);
+      // A reply turn may ask once, and only while the conversation still needs it.
+      const cap=peer.kind==='answer'?1:MAX_ASKS_PER_TURN;
+      if(peer.kind==='answer'&&COURTESY.test(a.question))throw Error('对方已经答复，不需要再发送确认或感谢类消息；如果任务已经完成，直接向用户汇报并结束本轮。');
+      if(peer.asks>=cap)throw Error(peer.kind==='answer'?'本轮只允许追问一次；如果需要更多来回，请让用户在会话里继续。':`本轮已经发出 ${MAX_ASKS_PER_TURN} 个问题，请先结束这一轮，等对方回复后再继续。`);
+      if(peer.kind==='answer'&&peer.depth+1>=MAX_FOLLOWUP_DEPTH)throw Error('这段对话已经多次往来，如果任务已经完成，请直接向用户汇报并结束本轮。');
       if(peer.depth+1>=MAX_CHAIN)throw Error(`这段对话已经来回 ${MAX_CHAIN} 次，为避免自动循环，请让用户在任一成员的会话里继续推进。`);
       peer.asks+=1;
     }
