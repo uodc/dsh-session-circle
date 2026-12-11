@@ -24,8 +24,9 @@ function setup({archived=[]}={}){
 function group(f){const r=f.cmd('A',' create 协调');assert.equal(r.kind,'success'); const code=r.text.match(/join (\w+) /)[1];for(const [id,name] of [['B','前端'],['C','测试']])assert.equal(f.cmd(id,` join ${code} ${name}`).kind,'success');return code;}
 test('三方成员：双向点名、并发提问、逆序回答及答复不重复投递',async()=>{
   const f=setup();group(f);const roster=await f.call('A','circle_members',{});
-  assert.match(roster,/你在本交流群中的名字是「协调」/);
+  assert.match(roster,/你在交流群「[^」]+」中的名字是「协调」/);
   assert.match(roster,/可点名：前端、测试/);
+  assert.match(roster,/邀请码/);
   await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
   for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),true);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
   for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),true);f.end('A',turn);}
@@ -133,4 +134,27 @@ test('a solved conversation may not trade acknowledgements',async()=>{
   await f.call('A','circle_ask',{to:'前端',question:'那日志文件放在哪个目录？'});
   assert.equal(f.agents.get('B').queue.length,1);
   await assert.rejects(f.call('A','circle_ask',{to:'前端',question:'再问一个'}),/本轮只允许追问一次/);
+});
+
+test('joining while already grouped names the current group and switch moves in one step',()=>{
+  const f=setup();group(f); // 协调/前端/测试 在同一个群
+  const other=f.cmd('D','create 另一个群');
+  assert.equal(other.kind,'success');
+  const otherCode=other.text.match(/join (\w+) /)[1];
+  // 前端 already belongs to the first group.
+  const again=f.cmd('B',` join ${otherCode} 前端`);
+  assert.equal(again.kind,'error');
+  assert.match(again.text,/已经在交流群「/);
+  assert.match(again.text,/邀请码/);
+  assert.match(again.text,/\/circle switch/);
+  assert.equal(f.cmd('B','status').kind,'success');
+  assert.match(f.cmd('B','status').text,/你在交流群「/);
+  // One step moves the session and keeps it usable in the new group.
+  const moved=f.cmd('B',` switch ${otherCode} 前端2`);
+  assert.equal(moved.kind,'success');
+  assert.match(moved.text,/加入交流群/);
+  return f.call('B','circle_members',{}).then(roster=>{
+    assert.match(roster,/名字是「前端2」/);
+    assert.doesNotMatch(roster,/可点名：[^\n]*协调/);
+  });
 });

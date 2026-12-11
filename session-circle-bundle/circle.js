@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
-export const HELP = `会话交流群 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
+export const HELP = `会话交流群 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看所在群、成员和最近问答；/circle invite 再看邀请码；/circle switch 邀请码 新名称 换群；/circle leave 退出。\n一个会话同时只能属于一个交流群；加入前不需要先打开任何群。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
 const limit = 4000, ttl = 30 * 60_000;
 // A conversation may go back and forth this many times before it must return to the
 // user; without a bound two sessions that keep replying would ping-pong forever.
@@ -61,8 +61,9 @@ export class Circle {
   // The alias belongs to this circle only; sessions have other identities of their own.
   rosterText(m) {
     const others=this.others(m), gone=this.archivedMembers(m);
-    return `你在本交流群中的名字是「${m.name}」。\n本圈成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`
-      + (gone.length?`\n已归档（暂时无法接收消息）：${gone.join('、')}`:'');
+    return `你在交流群「${m.room.label}」中的名字是「${m.name}」，邀请码 ${m.code}。\n群成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`
+      + (gone.length?`\n已归档（暂时无法接收消息）：${gone.join('、')}`:'')
+      + '\n一个会话同时只能属于一个交流群；换群用 /circle switch 邀请码 新名称。';
   }
   roomName(raw,except) {
     const name=typeof raw==='string'?raw.normalize('NFC').trim():'';
@@ -98,7 +99,10 @@ export class Circle {
     if(cmd==='help' && !args.length) return HELP;
     if(cmd==='create' || cmd==='join') {
       if(args.length !== (cmd==='create'?1:2)) throw Error('用法：/circle create 自己的别名 或 /circle join 邀请码 自己的别名');
-      if(this.members.has(id)) throw Error('本会话已在交流群中。请先 /circle status 查看，或 /circle leave 后再加入。');
+      if(this.members.has(id)) {
+        const here=this.members.get(id);
+        throw Error(`本会话已经在交流群「${here.room.label}」中（群内名称「${here.name}」，邀请码 ${here.code}），一个会话同时只能属于一个群，所以无法再加入另一个群。要换群：/circle switch ${cmd==='join'?args[0]:'邀请码'} 新名称；只查看现状：/circle status。`);
+      }
       const name=alias(args.at(-1));
       const code=cmd==='create'?this.createRoom(undefined,true).code:args[0];
       const room=this.rooms.get(code);
@@ -107,6 +111,12 @@ export class Circle {
       if(room.size>=32) throw Error('交流群已达到 32 个会话上限。');
       const m={id,name,code,room,history:[]}; room.set(name,m); this.members.set(id,m); this.rooms.set(code,room); this.persist();
       return `你已作为「${name}」${cmd==='create'?'创建':'加入'}交流群。成员：${[...room.keys()].join('、')}。\n在其他会话输入：/circle join ${code} 新成员别名\n成员可以相互唤醒并消耗模型额度。输入 /circle status 查看状态，/circle leave 退出。`;
+    }
+    // Moving to another group in one step; leaving cancels this session's open questions.
+    if(cmd==='switch'){
+      if(args.length!==2) throw Error('用法：/circle switch 邀请码 新名称');
+      if(this.members.has(id)) this.leave(id);
+      return this.command(id,`join ${args[0]} ${args[1]}`);
     }
     // The dashboard confirms one specific membership, never a later membership of the same session.
     if(cmd==='leave-if' && args.length===1){
