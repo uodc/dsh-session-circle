@@ -2,17 +2,35 @@
 // principal must not see the list of other clients, aliases, or invitation codes.
 export const path = '/session-circle/overview';
 
-function sameOrigin(req) {
-  const origin = req.headers.origin;
-  if (typeof origin !== 'string' || origin === 'null') return false;
+function headerValue(value) {
+  return Array.isArray(value) ? value[0] : value;
+}
+function loopback(hostname) {
+  if (hostname === 'localhost' || hostname === '[::1]' || hostname === '::1') return true;
+  const parts = hostname.split('.');
+  return parts.length === 4 && parts[0] === '127' && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+function authority(value, protocol = 'http:') {
+  try { return new URL(`${protocol}//${value}`); } catch { return undefined; }
+}
+function allowedPage(req) {
+  // Accept the authenticated desktop page even when Origin is omitted.
+  const site = headerValue(req.headers['sec-fetch-site']);
+  if (site === 'cross-site') return false;
+  if (site === 'same-origin' || site === 'same-site') return true;
+  const hostUrl = authority(headerValue(req.headers.host));
+  if (!hostUrl || !loopback(hostUrl.hostname)) return false;
+  const origin = headerValue(req.headers.origin);
+  // Embedded DSH pages can omit Origin. The owner cookie is already verified,
+  // and a cross-site browser cannot attach that SameSite cookie.
+  if (typeof origin !== 'string' || origin === '') return true;
+  if (origin === 'null') return false;
   let originUrl;
   try { originUrl = new URL(origin); } catch { return false; }
   if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
-  let hostUrl;
-  try { hostUrl = new URL(`${originUrl.protocol}//${req.headers.host}`); } catch { return false; }
-  // Compare the page origin with the Host the browser actually requested.
-  // A raw listener-address string misses localhost, 127.0.0.1, and [::1].
-  return originUrl.host === hostUrl.host;
+  const requested = authority(headerValue(req.headers.host), originUrl.protocol);
+  if (!requested) return false;
+  return originUrl.host === requested.host || (loopback(originUrl.hostname) && originUrl.port === requested.port);
 }
 export function installDashboard(ctx, circle) {
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/session-circle/manage',handler:async(req,res)=>{
@@ -21,7 +39,7 @@ export function installDashboard(ctx, circle) {
     if(req.method!=='POST')return fail(405,'请使用 POST。');
     const admission=ctx.connection.admit(req);
     if(admission.peer?.principal.kind!=='owner')return fail(admission.rejection||403,'仅限已登录的 DSH 所有者。');
-    if(!sameOrigin(req))return fail(403,'不接受跨站或无来源的操作。');
+    if(!allowedPage(req))return fail(403,'不接受跨站或无来源的操作。');
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))return fail(415,'请求必须为 JSON。');
     if(Number(req.headers['content-length'])>4096)return fail(413,'内容过长。');
     let args;
