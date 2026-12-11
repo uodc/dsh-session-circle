@@ -26,13 +26,18 @@ export function envelope(from, to, kind, ticket, text) {
 }
 
 export class Circle {
-  constructor({lookup, now = Date.now, store}) { this.lookup=lookup; this.now=now; this.store=store; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.restore(); }
+  constructor({lookup, now = Date.now, store, isArchived}) { this.lookup=lookup; this.now=now; this.store=store; this.isArchived=isArchived; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.restore(); }
   listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size}));}
-  others(m) {return [...m.room.values()].filter(x=>x!==m).map(x=>x.name);}
+  // An archived session keeps its membership but cannot answer, so it must not be
+  // offered as an ask target or reported as an available member.
+  archived(id) {try {return this.isArchived?.(id)===true;} catch {return false;}}
+  others(m) {return [...m.room.values()].filter(x=>x!==m && !this.archived(x.id)).map(x=>x.name);}
+  archivedMembers(m) {return [...m.room.values()].filter(x=>this.archived(x.id)).map(x=>x.name);}
   // The alias belongs to this circle only; sessions have other identities of their own.
   rosterText(m) {
-    const others=this.others(m);
-    return `你在本协作圈中的名字是「${m.name}」。\n本圈成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`;
+    const others=this.others(m), gone=this.archivedMembers(m);
+    return `你在本协作圈中的名字是「${m.name}」。\n本圈成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`
+      + (gone.length?`\n已归档（暂时无法接收消息）：${gone.join('、')}`:'');
   }
   roomName(raw,except) {
     const name=typeof raw==='string'?raw.normalize('NFC').trim():'';
@@ -91,6 +96,7 @@ export class Circle {
     this.expire(); const from=this.member(id), to=from.room.get(alias(name)); text=body(text);
     if(to===from) throw Error(`「${from.name}」就是你自己在本协作圈中的名字，不能向自己提问。${this.rosterText(from)}`);
     if(!to) throw Error(`本协作圈中没有成员「${name}」。${this.rosterText(from)}`);
+    if(this.archived(to.id)) throw Error(`「${name}」的会话已归档，暂时无法接收消息。请先在 DSH 会话列表恢复该会话，或把它移出本协作圈。${this.rosterText(from)}`);
     const agent=this.lookup(to.id); if(!agent)throw Error('目标会话不在线，未投递。');
     const qs=[...this.pending.values()]; if(qs.filter(q=>q.from===from).length>=8 || qs.filter(q=>q.to===to).length>=8) throw Error('同时在途问题已达上限（每个成员收、发各 8 个）。请等待已有答复。');
     const ticket=randomUUID(), msg=envelope(from,to,'question',ticket,text);

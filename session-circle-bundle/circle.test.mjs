@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import {apply} from './index.js';
 import {Circle} from './circle.js';
 
-function setup(){
+function setup({archived=[]}={}){
   const agents=new Map(), tools=new Map(), events=new Map(), commands=new Map();
   const reg=(map,key,v)=>(map.set(key,v),()=>map.delete(key));
   process.env.DSH_PROFILE_DIR=mkdtempSync(join(tmpdir(),'circle-test-'));
-  const ctx={inject:()=>{},agents:{get:id=>agents.get(id)},effect:fn=>fn(),on:(k,fn)=>events.set(k,fn),tools:{register:(d,o)=>reg(tools,d.name,[d,o])},commands:{register:d=>reg(commands,d.name,d)}};
+  const ctx={inject:()=>{},get:name=>name==='workspaceRegistry'?{archivedSessionIds:archived}:undefined,agents:{get:id=>agents.get(id)},effect:fn=>fn(),on:(k,fn)=>events.set(k,fn),tools:{register:(d,o)=>reg(tools,d.name,[d,o])},commands:{register:d=>reg(commands,d.name,d)}};
 
   apply(ctx);
   for(const id of ['A','B','C','D']) {const queue=[];agents.set(id,{id,queue,followup:m=>queue.push(m),inbox:{remove:id=>{const i=queue.findIndex(m=>m.id===id);if(i>=0)queue.splice(i,1);}}});}
@@ -64,4 +64,17 @@ test('peer messages name both circle aliases and separate them from team roles',
   const roster=await f.call('A','circle_members',{});
   assert.match(roster,/名字是「协调」/);
   assert.doesNotMatch(roster,/lead/);
+});
+
+test('archived members leave the askable list and are named separately',async()=>{
+  const f=setup({archived:['C']});group(f);
+  const roster=await f.call('A','circle_members',{});
+  assert.match(roster,/可点名：前端/);
+  assert.doesNotMatch(roster,/可点名：[^\n]*测试/);
+  assert.match(roster,/已归档（暂时无法接收消息）：测试/);
+  await assert.rejects(f.call('A','circle_ask',{to:'测试',question:'在吗'}),/会话已归档/);
+  f.agents.get('C').queue.length=0;
+  await assert.rejects(f.call('A','circle_ask',{to:'测试',question:'再试试'}),/会话已归档/);
+  await f.call('A','circle_ask',{to:'前端',question:'你还在'});
+  assert.equal(f.agents.get('B').queue.length,1);
 });

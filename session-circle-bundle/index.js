@@ -5,7 +5,9 @@ import { fileStore, profileDirFrom, stateFile } from './store.js';
 export const inject = ['tools', 'commands', 'agents'];
 export function apply(ctx) {
   // Durable state lives beside the profile, not inside the session log.
-  const circle = new Circle({lookup:id=>ctx.agents.get(id), store:fileStore(stateFile(profileDirFrom(ctx)))});
+  // Archived sessions stay in the circle's records but must not look available.
+  const isArchived = id => ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(id) === true;
+  const circle = new Circle({lookup:id=>ctx.agents.get(id), isArchived, store:fileStore(stateFile(profileDirFrom(ctx)))});
   ctx.inject(['webServer','connection','sessionTitle','agents'], web=>installDashboard(web,circle));
   const active = new Map(); // Peer-origin turns only. Never infer origin from message text.
   ctx.on('agent/inbox/claimed', ({agent, message, turn})=>{
