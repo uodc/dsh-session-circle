@@ -27,7 +27,7 @@ test('三方成员：双向点名、并发提问、逆序回答及禁止回复�
   assert.match(roster,/你在本交流群中的名字是「协调」/);
   assert.match(roster,/可点名：前端、测试/);
   await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
-  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}),/本轮不允许此协作操作/);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
+  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}),/本轮不允许此交流群操作/);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
   for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),false);f.end('A',turn);}
   assert.equal(f.usable('A','circle_ask'),true);await f.call('C','circle_ask',{to:'前端',question:'联调好吗？'});assert.equal(f.agents.get('B').queue.length,1);
 });

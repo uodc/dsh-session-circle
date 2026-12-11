@@ -43,12 +43,12 @@ export function apply(ctx) {
     ctx.effect(()=>ctx.tools.register({name,description,
       parameters:{type:'object',additionalProperties:false,properties:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,{type:'string',description:v}])),required:Object.keys(fields)},
       output:{schema:{type:'string'},render:(_,v)=>[{type:'text',text:v}]},
-      async execute(args,{agent,signal}) {signal.throwIfAborted();if(!agent||!circle.members.has(agent.id)||!available(agent.id))throw Error('本轮不允许此协作操作。');return run(agent.id,args);}
+      async execute(args,{agent,signal}) {signal.throwIfAborted();if(!agent||!circle.members.has(agent.id)||!available(agent.id))throw Error('本轮不允许此交流群操作。');return run(agent.id,args);}
     },{when:({agent})=>circle.members.has(agent.id)&&available(agent.id)}));
   }
-  tool('circle_members','List this session circle: your own circle alias and the aliases you can ask. These aliases exist only inside the circle; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
-  tool('circle_ask','Ask one named member of your session circle a work question. It wakes a separate session; send only relevant, non-secret text. Call once per recipient. The answer comes back asynchronously; end the turn rather than polling.',{to:'Circle alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},id=>!active.has(id),(id,a)=>circle.ask(id,a.to,a.question));
-  tool('circle_reply','Answer this incoming circle question as your circle alias. Only this answer, not your chat history, reaches the asker. Do not answer as a team role from inside this session.',{request_id:'Exact request ID from the incoming question',answer:'Answer safe to share, up to 4000 characters'},id=>active.get(id)?.kind==='question'&&circle.pending.has(active.get(id).ticket),(id,a)=>{
+  tool('circle_members','List this session group: your own group alias and the aliases you can ask. These aliases exist only inside the group; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
+  tool('circle_ask','Ask one named member of your session group: a question or a work request. It wakes a separate session, which acts under its own permissions. Call once per recipient; the reply comes back asynchronously, so end the turn instead of polling.',{to:'Group alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},id=>!active.has(id),(id,a)=>circle.ask(id,a.to,a.question));
+  tool('circle_reply','Answer this incoming group message as your group alias. Only this answer, not your chat history, reaches the asker. Do not answer as a team role from inside this session.',{request_id:'Exact request ID from the incoming question',answer:'Answer safe to share, up to 4000 characters'},id=>active.get(id)?.kind==='question'&&circle.pending.has(active.get(id).ticket),(id,a)=>{
     if(active.get(id).ticket!==a.request_id)throw Error('问题编号与当前提问不符。');return circle.reply(id,a.request_id,a.answer);
   });
 }

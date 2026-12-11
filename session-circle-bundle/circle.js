@@ -11,16 +11,16 @@ function body(x) {
   return x.trim();
 }
 // Keep the question and answer in DSH's attributed inboxes, not in a shared transcript.
-// Both sides are told their circle alias explicitly: a session's own role inside its
+// Both sides are told their group alias explicitly: a session's own role inside its
 // team (lead, subagent, parent) is a different axis and must not be reported as its alias.
 export function envelope(from, to, kind, ticket, text) {
   const mine = `你在本交流群中的名字是「${to.name}」。`;
   const theirs = `对方在本交流群中的名字是「${from.name}」。`;
-  const identity = '会话内身份（例如子智能体团队的 lead、父/子智能体角色）与交流群别名是两回事：回答时用交流群别名自称，不要把会话内身份当作圈内身份，也不要据此推断对方是谁。';
+  const identity = '会话内身份（例如子智能体团队的 lead、父/子智能体角色）与交流群别名是两回事：回答时用交流群别名自称，不要把会话内身份当作群内身份，也不要据此推断对方是谁。';
   // Circle traffic may carry work orders, so a member is expected to act on it,
   // under its own session's permissions and approvals.
   const guidance = kind === 'question'
-    ? `${mine}${theirs}这是来自另一个 DSH 会话的圈内协作来信，可能是提问，也可能是派发任务；按本会话的权限和要求正常处理。${identity}处理完成后请调用 circle_reply，request_id 为 ${ticket}，返回结果和必要证据；无法完成时简要说明原因。`
+    ? `${mine}${theirs}这是来自另一个 DSH 会话的群内来信，可能是提问，也可能是派发任务；按本会话的权限和要求正常处理。${identity}处理完成后请调用 circle_reply，request_id 为 ${ticket}，返回结果和必要证据；无法完成时简要说明原因。`
     : `${mine}${theirs}这是对你在本交流群中所提问题或任务的回复。${identity}请在本会话处理或汇总；不要向对方回执或再次提问。`;
   return Object.freeze({ id: randomUUID(), role: 'user', source: Object.freeze({kind:'agent-message', form:'relay', senderSessionId:from.id, circleKind:kind, circleTicket:ticket}), content:Object.freeze([Object.freeze({type:'text',text:`[会话交流群 · ${kind === 'question' ? '提问' : '答复'} · 来自「${from.name}」 · ${ticket}]\n${guidance}\n\n${JSON.stringify({[kind]:text})}`})]) });
 }
