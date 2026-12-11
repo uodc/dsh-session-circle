@@ -1,5 +1,5 @@
 {
-  "name":"@local/dsh-session-circle", "version":"1.4.0", "type":"module", "private":true,
+  "name":"@local/dsh-session-circle", "version":"1.4.1", "type":"module", "private":true,
   "description":"Manage session circles from the global dashboard and exchange directed questions and replies.",
   "exports":{".":"./index.js","./client":"./client.js","./locale/*.json":"./locale/*.json","./icon":"./icon.svg"},
   "files":["index.js","circle.js","store.js","dashboard.js","client.js","circle.test.mjs","dashboard.test.mjs","rooms.test.mjs","persist.test.mjs","README.md","cordis.patch.yml","locale","icon.svg"],

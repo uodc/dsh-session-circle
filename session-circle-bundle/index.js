@@ -20,10 +20,14 @@ export function apply(ctx) {
     const q=circle.pending.get(message.source.circleTicket);
     if(q && q.to.id===agent.id && q.messageId===message.id)circle.close(q,'对方已取消排队问题');
   });
+  // One agent runs one turn at a time, so any turn end clears its peer marker. Comparing
+  // turn numbers here left the marker behind and hid circle_ask from the next turn.
   ctx.on('session/event',(session,event)=>{
+    // A new turn is never peer-origin until it claims a peer message, so drop stale state.
+    if(event.type==='turn/start'){active.delete(session.id);return;}
     if(event.type!=='turn/end')return;
     const info=active.get(session.id);
-    if(info?.turn!==event.data.turn)return;
+    if(info===undefined)return;
     active.delete(session.id);
     const q=circle.pending.get(info.ticket);
     if(q && info.kind==='question' && q.to.id===session.id)circle.close(q,'对方结束本轮，未发回答复');
@@ -40,9 +44,9 @@ export function apply(ctx) {
       async execute(args,{agent,signal}) {signal.throwIfAborted();if(!agent||!circle.members.has(agent.id)||!available(agent.id))throw Error('本轮不允许此协作操作。');return run(agent.id,args);}
     },{when:({agent})=>circle.members.has(agent.id)&&available(agent.id)}));
   }
-  tool('circle_members','List aliases in your own opt-in session circle, without revealing any conversation history.',{},()=>true,id=>[...circle.member(id).room.keys()].join('、'));
-  tool('circle_ask','Ask one named member of your session circle a work question. It wakes a separate session; send only relevant, non-secret text. Call once per recipient. The answer comes back asynchronously; end the turn rather than polling.',{to:'Exact recipient alias',question:'Question, up to 4000 characters'},id=>!active.has(id),(id,a)=>circle.ask(id,a.to,a.question));
-  tool('circle_reply','Return the answer to this incoming circle question. Only this answer, not your chat history, goes to the original asker. If unable to answer, send a short explanation.',{request_id:'Exact request ID from the incoming question',answer:'Answer safe to share, up to 4000 characters'},id=>active.get(id)?.kind==='question'&&circle.pending.has(active.get(id).ticket),(id,a)=>{
+  tool('circle_members','List this session circle: your own circle alias and the aliases you can ask. These aliases exist only inside the circle; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
+  tool('circle_ask','Ask one named member of your session circle a work question. It wakes a separate session; send only relevant, non-secret text. Call once per recipient. The answer comes back asynchronously; end the turn rather than polling.',{to:'Circle alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},id=>!active.has(id),(id,a)=>circle.ask(id,a.to,a.question));
+  tool('circle_reply','Answer this incoming circle question as your circle alias. Only this answer, not your chat history, reaches the asker. Do not answer as a team role from inside this session.',{request_id:'Exact request ID from the incoming question',answer:'Answer safe to share, up to 4000 characters'},id=>active.get(id)?.kind==='question'&&circle.pending.has(active.get(id).ticket),(id,a)=>{
     if(active.get(id).ticket!==a.request_id)throw Error('问题编号与当前提问不符。');return circle.reply(id,a.request_id,a.answer);
   });
 }

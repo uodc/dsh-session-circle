@@ -23,18 +23,42 @@ function setup(){
 }
 function group(f){const r=f.cmd('A',' create 协调');assert.equal(r.kind,'success'); const code=r.text.match(/join (\w+) /)[1];for(const [id,name] of [['B','前端'],['C','测试']])assert.equal(f.cmd(id,` join ${code} ${name}`).kind,'success');return code;}
 test('三方成员：双向点名、并发提问、逆序回答及禁止回复回环',async()=>{
-  const f=setup();group(f);assert.equal(await f.call('A','circle_members',{}),'协调、前端、测试');
+  const f=setup();group(f);const roster=await f.call('A','circle_members',{});
+  assert.match(roster,/你在本协作圈中的名字是「协调」/);
+  assert.match(roster,/可点名：前端、测试/);
   await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
-  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}));await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
+  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}),/本轮不允许此协作操作/);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
   for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),false);f.end('A',turn);}
   assert.equal(f.usable('A','circle_ask'),true);await f.call('C','circle_ask',{to:'前端',question:'联调好吗？'});assert.equal(f.agents.get('B').queue.length,1);
 });
 test('跨组隔离、重名拒绝、退出撤销排队的问题',async()=>{
-  const f=setup();const code=group(f);assert.equal(f.usable('D','circle_ask'),false);assert.equal(f.cmd('D',`join ${code} 测试`).kind,'error');f.cmd('D','create 外部');await assert.rejects(f.call('D','circle_ask',{to:'前端',question:'不可跨组'}));await assert.rejects(f.call('A','circle_ask',{to:'协调',question:'自己'}));await f.call('A','circle_ask',{to:'前端',question:'取消我'});f.cmd('A','leave');assert.equal(f.agents.get('B').queue.length,0);assert.match(f.cmd('B','status').text,/成员已退出/);
+  const f=setup();const code=group(f);assert.equal(f.usable('D','circle_ask'),false);assert.equal(f.cmd('D',`join ${code} 测试`).kind,'error');f.cmd('D','create 外部');await assert.rejects(f.call('D','circle_ask',{to:'前端',question:'不可跨组'}));await assert.rejects(f.call('A','circle_ask',{to:'协调',question:'自己'}),/就是你自己/);
+  await assert.rejects(f.call('A','circle_ask',{to:'不存在',question:'谁'}),/没有成员「不存在」/);await f.call('A','circle_ask',{to:'前端',question:'取消我'});f.cmd('A','leave');assert.equal(f.agents.get('B').queue.length,0);assert.match(f.cmd('B','status').text,/成员已退出/);
 });
 test('工具只允许原定成员在相应提问轮次答复；遗漏回复有状态',async()=>{
   const f=setup();group(f);await f.call('A','circle_ask',{to:'前端',question:'1'});await f.call('A','circle_ask',{to:'测试',question:'2'});const b=f.start('B',8),c=f.start('C',2);await assert.rejects(f.call('B','circle_reply',{request_id:c.source.circleTicket,answer:'不应投递'}));assert.equal(f.agents.get('A').queue.length,0);f.end('B',8);assert.match(f.cmd('A','status').text,/未发回答复/);await assert.rejects(f.call('B','circle_reply',{request_id:b.source.circleTicket,answer:'过期'}));
 });
 test('运行时边界：超时、离线、队列限制及空白输入',()=>{
   let t=0;const agent={followup(){},inbox:{remove(){}}};let online=true;const s=new Circle({now:()=>t,lookup:()=>online?agent:undefined});s.command('a','create A');s.command('b',`join ${s.member('a').code} B`);assert.throws(()=>s.ask('a','B','   '));for(let i=0;i<8;i++)s.ask('a','B','test');assert.throws(()=>s.ask('a','B','overflow'));t=31*60_000;assert.match(s.command('a','status'),/已超时/);assert.equal(s.pending.size,0);online=false;assert.throws(()=>s.ask('a','B','offline'),/不在线/);
+});
+
+test('peer messages name both circle aliases and separate them from team roles',async()=>{
+  const f=setup();group(f);
+  await f.call('A','circle_ask',{to:'前端',question:'你能答复吗？'});
+  const inbound=f.agents.get('B').queue.at(-1);
+  const question=inbound.content[0].text;
+  assert.match(question,/你在本协作圈中的名字是「前端」/);
+  assert.match(question,/对方在本协作圈中的名字是「协调」/);
+  assert.match(question,/会话内身份.*与协作圈别名是两回事/);
+  assert.doesNotMatch(question,/你是 lead/);
+  const ticket=inbound.source.circleTicket;
+  f.start('B',1); // the question turn itself admits circle_reply
+  await f.call('B','circle_reply',{request_id:ticket,answer:'可以'});
+  const back=f.agents.get('A').queue.at(-1).content[0].text;
+  assert.match(back,/你在本协作圈中的名字是「协调」/);
+  assert.match(back,/来自「前端」/);
+  // Being the team lead inside a session must not change the alias reported by the tools.
+  const roster=await f.call('A','circle_members',{});
+  assert.match(roster,/名字是「协调」/);
+  assert.doesNotMatch(roster,/lead/);
 });

@@ -30,7 +30,7 @@ test('state survives an unload after members joined and is restored on the next 
   const second = make();
   assert.deepEqual(second.listRooms(), [{ code: room.code, name: '发布联调', memberCount: 1 }]);
   assert.equal(second.member('session-a').name, '前端');
-  assert.throws(() => second.ask('session-a', '不存在', 'hi'), /只能点名同组的其他成员/);
+  assert.throws(() => second.ask('session-a', '不存在', 'hi'), /没有成员「不存在」/);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(saved.version, 1);
   assert.equal(JSON.stringify(saved).includes('已作为'), false);
