@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
       hiddenMembers:'另有 %n 个成员已归档或不可用，暂时收不到消息。',
       pickCircle:'把它加入交流群',already:'这个会话已在交流群中。',missing:'这个会话已归档、已删除或不可用。',
       menuJoin:'加入交流群',menuTarget:'目标会话',choose:'选择交流群',roomHelp:'新建为空群，不会移动任何会话。',
-      stats:'概览',ownerNote:'管理操作不读取对话正文。'
+      invalidAlias:'群内名称限 1–24 个字母、汉字、数字、下划线或短横线。',confirmRemove:'确认移出',stats:'概览',ownerNote:'管理操作不读取对话正文。'
     };
     const en={
       nav:'Groups',title:'Session groups',intro:'Connect sessions into groups: ask by name, assign work, collect results.',
@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
       hiddenMembers:'%n member(s) are archived or unavailable and cannot receive messages.',
       pickCircle:'Add it to a group',already:'This session is already in a group.',missing:'This session is archived, deleted, or unavailable.',
       menuJoin:'Join a group',menuTarget:'Session',choose:'Choose a group',roomHelp:'New groups start empty; no session is moved.',
-      stats:'Overview',ownerNote:'Management never reads chat contents.'
+      invalidAlias:'Use 1–24 letters, numbers, underscores or hyphens.',confirmRemove:'Confirm removal',stats:'Overview',ownerNote:'Management never reads chat contents.'
     };
 
     // Colour comes only from semantic theme tokens; each group keeps a stable accent
@@ -248,7 +248,13 @@ window.__ModuleLoader__.load({
         }
         for(const id of archived)byId.delete(id);
 
-        const list=[...byId.values()], me=byId.get(selected), rooms=data?.rooms||[];
+        const rooms=data?.rooms||[];
+        // Persisted memberships outlive live agent instances. Never offer a cold member as free.
+        for(const group of rooms)for(const m of group.members){
+          const entry=byId.get(m.id);
+          if(entry)byId.set(m.id,{...entry,code:group.code,name:m.name});
+        }
+        const list=[...byId.values()], me=byId.get(selected);
         // A right-clicked session that already belongs somewhere opens that group instead
         // of showing an empty picker, with a floating note explaining why.
         const groupedCode=guided&&data?(byId.get(target?.id||selected)?.code||''):'';
@@ -292,8 +298,8 @@ window.__ModuleLoader__.load({
               : await post({action:'create',name});
             if(!alive.current)return;
             setRoom(v.code);
-            if(guided)C(v.code); else S('');
             resetForms();
+            if(guided)C(v.code); else S('');
             say(t('saved'));
             refresh();
           }catch(err){say(err.message,'bad');}
@@ -303,10 +309,10 @@ window.__ModuleLoader__.load({
         async function renameMember(member){
           if(!room||lock.current)return;
           const name=memberDraft.normalize('NFC').trim();
-          if(!name||[...name].length>24)return;
+          if(!/^[\p{L}\p{N}_-]{1,24}$/u.test(name)){say(t('invalidAlias'),'bad');return;}
           lock.current=true;B(true);
           try{
-            await post({action:'rename-member',member:member.id,name});
+            await post({action:'rename-member',code:room.code,member:member.id,name});
             if(!alive.current)return;
             setMode('');S('');
             say(t('renamed'));
@@ -414,7 +420,7 @@ window.__ModuleLoader__.load({
         }
 
         function renderRoomForm(){
-          if(!data||!naming)return null;
+          if(!data||!naming||(mode==='rename'&&!room))return null;
           const label=mode==='new'?'newRoom':'rename';
           const submit=h('button',{type:'submit',className:'dsc-primary',disabled:busy||!draft.trim()||[...draft.trim()].length>40},t(label));
           return h('form',{className:'dsc-form',onSubmit:manage},
@@ -476,7 +482,7 @@ window.__ModuleLoader__.load({
                 h('span',{className:'dsc-alias'},
                   h('strong',null,x.name),
                   h('button',{type:'button',className:'dsc-icon',title:t('pencilHint'),'aria-label':`${t('pencilHint')} ${x.name}`,disabled:busy,
-                    onClick:()=>{S(x.id);MD(x.name);setMode(mode==='rename-member'&&selected===x.id?'':'rename-member');}},
+                    onClick:()=>{setRoom(room.code);S(x.id);MD(x.name);setMode(mode==='rename-member'&&selected===x.id?'':'rename-member');}},
                     h('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,'aria-hidden':true},
                       h('path',{d:'M4 20h4l10-10-4-4L4 16v4z'}),
                       h('path',{d:'M14 6l4 4'})))),
@@ -487,7 +493,7 @@ window.__ModuleLoader__.load({
               act(
                 !x.archived&&h('button',{type:'button',disabled:busy,onClick:()=>openSession(x.id)},t('openSession')),
                 !x.archived&&h('button',{type:'button','aria-expanded':inspecting,disabled:busy,onClick:()=>{S(x.id);setMode(inspecting?'':'member');}},t('recent')),
-                h('button',{type:'button',disabled:busy,onClick:()=>{S(x.id);setMode('remove');}},t('leaveMember')))),
+                h('button',{type:'button',disabled:busy,onClick:()=>{setRoom(room.code);S(x.id);setMode('remove');}},t('leaveMember')))),
             mode==='rename-member'&&selected===x.id&&h('div',{className:'dsc-form'},
               h('p',{className:'dsc-note'},`${x.name} →`),
               h('input',{autoFocus:true,value:memberDraft,maxLength:24,'aria-label':t('renameMember'),disabled:busy,onChange:e=>MD(e.target.value)}),
@@ -498,7 +504,7 @@ window.__ModuleLoader__.load({
             removing&&h('div',{className:'dsc-form'},
               h('p',{className:'dsc-warn'},`${x.name}：${t('askLeaveMember')}`),
               act(
-                h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>removeMember(x)},t('confirm')),
+                h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>removeMember(x)},t('confirmRemove')),
                 h('button',{type:'button',disabled:busy,onClick:()=>setMode('')},t('cancel')))));
         }
 
@@ -537,13 +543,13 @@ window.__ModuleLoader__.load({
           if(!room)return h('section',{className:'dsc-card'},h('p',{className:'dsc-empty'},t('view')));
           return h('section',{className:'dsc-card','aria-label':t('room')},
             cardHead('room',act(
-              h('button',{type:'button',disabled:busy,onClick:()=>{D(room.name);setMode('rename');}},t('rename')),
+              h('button',{type:'button',disabled:busy,onClick:()=>{setRoom(room.code);D(room.name);setMode('rename');}},t('rename')),
               h('button',{type:'button',disabled:busy,onClick:copyCode},t('invite')),
-              h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>setMode(mode==='delete'?'':'delete')},t('delete')))),
+              h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>{setRoom(room.code);setMode(mode==='delete'?'':'delete');}},t('delete')))),
             h('div',{className:'dsc-card-body'},
               h('div',{className:'dsc-room-title'},
                 h('h2',{style:{'--dsc-accent':accentOf(room.code)}},room.name),
-                act(h('button',{type:'button',disabled:busy,onClick:()=>{setMode('add');S('');A('');}},t('add')))),
+                act(h('button',{type:'button',disabled:busy,onClick:()=>{setRoom(room.code);setMode('add');S('');A('');}},t('add')))),
               renderDeleteForm(),
               renderAddForm(),
               renderRoster()));

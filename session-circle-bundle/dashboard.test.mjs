@@ -64,4 +64,16 @@ test('a session already in a group opens that group; members can open their sess
   // Each member alias carries a small pencil button for renaming.
   const pencils=nodes.filter(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('pencilHint'));
   assert.equal(pencils.length,2);
+  const again=()=>{cursor=0;return flatten(entry.type(entry.props));};
+  // 冷会话只在工作区目录和群成员表中出现，不能再次作为自由成员添加。
+  data.sessions=data.sessions.filter(x=>x.id!=='mine');
+  again().find(n=>n.type==='button'&&text(n)==='add').props.onClick();
+  assert.equal(again().some(n=>n.type==='option'&&n.props.value==='mine'),false);
+  // 没有显式选圈时对首群点删除。第二个窗口删掉首群，确认不能滑到下一群。
+  state=[];again();state[1]=data;
+  again().find(n=>n.type==='button'&&text(n)==='delete').props.onClick();
+  assert.ok(again().some(n=>n.type==='button'&&text(n)==='confirm'));
+  state[1]={...data,rooms:[{name:'另一个群',code:'222222222222222222',members:[],memberCount:0}]};
+  assert.ok(!again().some(n=>n.type==='button'&&text(n)==='confirm'));
+
 });

@@ -4,6 +4,9 @@ import {Readable} from 'node:stream';
 import {Circle} from './circle.js';
 import {installDashboard} from './dashboard.js';
 
+// The admit stub simulates identity only; production DSH first validates Host and
+// any supplied Origin, then credentials. These tests cover the plugin's additional
+// restriction, not browser-cookie or reverse-proxy integration.
 function setup(){
   const circle=new Circle({lookup:()=>undefined}),routes=new Map();
   installDashboard({effect:f=>f(),webServer:{register:r=>{routes.set(r.path,r);return()=>routes.delete(r.path);}},connection:{admit:req=>req.headers.cookie==='ok'?{peer:{principal:{kind:'owner'}}}:req.headers.cookie==='shared'?{peer:{principal:{kind:'guest'}}}:{rejection:401}}},circle);
@@ -20,13 +23,14 @@ test('create a second circle with no session; rename without changing membership
 test('name validation: normalization, duplicate, invalid/unknown name and reasonable bound',()=>{const {circle:c}=setup();const x=c.createRoom('café');assert.throws(()=>c.createRoom('CAFE\u0301'),{status:409});assert.throws(()=>c.createRoom('x'.repeat(41)),{status:400});assert.throws(()=>c.renameRoom(x.code,'a\nb'),{status:400});assert.throws(()=>c.renameRoom('missing','new'),{status:404});assert.equal(c.listRooms()[0].name,'café');for(let i=1;i<128;i++)c.createRoom(`圈${i}`);assert.throws(()=>c.createRoom('过多'),{status:409});});
 test('temporary command-created circles still work, renaming keeps their identity',()=>{const {circle:c}=setup();c.command('a','create A');let a=c.member('a').code;assert.ok(c.listRooms()[0].name);c.leave('a');assert.equal(c.rooms.size,0);c.command('b','create B');a=c.member('b').code;c.renameRoom(a,'保留圈');c.leave('b');assert.deepEqual(c.listRooms().map(({code,name,memberCount})=>({code,name,memberCount})),[{code:a,name:'保留圈',memberCount:0}]);});
 test('mutations reject unauthorized, cross-origin, invalid and oversized requests without changing rooms',async()=>{const {circle,post}=setup(),payload={action:'create',name:'研发'};for(const [headers,chunks,status] of [[{cookie:''},null,401],[{cookie:'shared'},null,403],[{origin:'https://other.test'},null,403],[{origin:'null'},null,403],[{host:'evil.test',origin:''},null,403],[{'sec-fetch-site':'cross-site'},null,403],[{'content-type':'text/plain'},null,415],[{'content-length':'5000'},null,413],[{},[Buffer.alloc(2100),Buffer.alloc(2000)],413],[{},[Buffer.from('{')],400]]){const r=await post(payload,headers,chunks);assert.equal(r.status,status);assert.ok(r.body.error);}assert.equal((await post(payload,{},null,'GET')).status,405);assert.equal(circle.rooms.size,0);
-  // The desktop page may omit Origin or use another loopback spelling.
-  for (const headers of [{origin:''},{'sec-fetch-site':'same-origin',origin:'http://localhost:5000',host:'127.0.0.1:5000'}]) {
+  // Missing headers differ from empty/literal-null ones. Desktop may omit Origin on loopback.
+  for (const headers of [{origin:undefined},{origin:undefined,'sec-fetch-site':'same-origin'}]) {
     const ok=await post(payload,headers);
     assert.equal(ok.status,200);
     circle.rooms.clear();
   }
-  // The dashboard page origin can differ from the listener bind string and still be same-origin.
+  for(const headers of [{origin:''},{'sec-fetch-site':'same-site',origin:'http://localhost:5001'},{'sec-fetch-site':'same-origin',origin:'http://localhost:5000',host:'127.0.0.1:5000'},{origin:'https://localhost:5000'},{origin:undefined,'sec-fetch-site':'same-site'}])assert.equal((await post(payload,headers)).status,403);
+  // Identical trusted authorities, including standard port normalization.
   for (const [host, origin] of [['127.0.0.1:55079','http://127.0.0.1:55079'],['[::1]:55079','http://[::1]:55079'],['localhost:80','http://localhost']]) {
     const ok=await post(payload,{host,origin,cookie:'ok'});
     assert.equal(ok.status,200,`${origin} vs ${host}`);
@@ -83,17 +87,21 @@ test('a member can be renamed from the dashboard without losing history or pendi
   c.command('two',`join ${room.code} 另一位`);
   c.ask('one','另一位','还在吗');
   assert.equal(c.pending.size,1);
-  const renamed=await post({action:'rename-member',member:'one',name:'新名'});
+  const renamed=await post({action:'rename-member',code:room.code,member:'one',name:'新名'});
   assert.equal(renamed.status,200);
   assert.deepEqual({code:renamed.body.code,id:renamed.body.id,name:renamed.body.name},{code:room.code,id:'one',name:'新名'});
   assert.equal(c.member('one').name,'新名');
   assert.equal(c.pending.size,1);
   assert.equal(c.listRooms()[0].members.find(m=>m.id==='one').name,'新名');
   // Duplicate names and invalid ones are refused.
-  assert.equal((await post({action:'rename-member',member:'one',name:'另一位'})).status,409);
-  assert.equal((await post({action:'rename-member',member:'one',name:'空格 不行'})).status,500);
-  assert.equal((await post({action:'rename-member',member:'missing',name:'x'})).status,404);
-  assert.equal((await post({action:'rename-member',member:'one'})).status,400);
+  assert.equal((await post({action:'rename-member',code:room.code,member:'one',name:'另一位'})).status,409);
+  assert.equal((await post({action:'rename-member',code:room.code,member:'one',name:'空格 不行'})).status,400);
+  assert.equal((await post({action:'rename-member',member:'one',name:'缺群'})).status,400);
+  const other=c.createRoom('另一个群');
+  assert.equal((await post({action:'rename-member',code:other.code,member:'one',name:'目标已失效'})).status,409);
+  assert.equal(c.member('one').name,'新名');
+  assert.equal((await post({action:'rename-member',code:room.code,member:'missing',name:'x'})).status,404);
+  assert.equal((await post({action:'rename-member',code:room.code,member:'one'})).status,400);
   // Renaming to the same value is a no-op.
-  assert.deepEqual((await post({action:'rename-member',member:'one',name:'新名'})).body,{code:room.code,id:'one',name:'新名'});
+  assert.deepEqual((await post({action:'rename-member',code:room.code,member:'one',name:'新名'})).body,{code:room.code,id:'one',name:'新名'});
 });

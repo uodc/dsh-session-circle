@@ -17,20 +17,19 @@ function allowedPage(req) {
   // Accept the authenticated desktop page even when Origin is omitted.
   const site = headerValue(req.headers['sec-fetch-site']);
   if (site === 'cross-site') return false;
-  if (site === 'same-origin' || site === 'same-site') return true;
-  const hostUrl = authority(headerValue(req.headers.host));
-  if (!hostUrl || !loopback(hostUrl.hostname)) return false;
-  const origin = headerValue(req.headers.origin);
-  // Embedded DSH pages can omit Origin. The owner cookie is already verified,
-  // and a cross-site browser cannot attach that SameSite cookie.
-  if (typeof origin !== 'string' || origin === '') return true;
-  if (origin === 'null') return false;
-  let originUrl;
-  try { originUrl = new URL(origin); } catch { return false; }
-  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
-  const requested = authority(headerValue(req.headers.host), originUrl.protocol);
+  const protocol = req.socket?.encrypted ? 'https:' : 'http:';
+  const host = headerValue(req.headers.host);
+  if (typeof host !== 'string' || !host) return false;
+  const requested = authority(host, protocol);
   if (!requested) return false;
-  return originUrl.host === requested.host || (loopback(originUrl.hostname) && originUrl.port === requested.port);
+  const origin = headerValue(req.headers.origin);
+  // DSH already applies its own Host/Origin checks and owner authentication.
+  // The Desktop exception is for a genuinely absent Origin on loopback only.
+  if (origin === undefined) return loopback(requested.hostname) && (!site || site === 'same-origin' || site === 'none');
+  if (typeof origin !== 'string' || !origin) return false;
+  let parsed;
+  try { parsed = new URL(origin); } catch { return false; }
+  return parsed.origin === origin && parsed.origin === requested.origin;
 }
 export function installDashboard(ctx, circle) {
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/session-circle/manage',handler:async(req,res)=>{
@@ -45,7 +44,14 @@ export function installDashboard(ctx, circle) {
     let args;
     try{const chunks=[];let bytes=0;for await(const chunk of req){const b=Buffer.from(chunk);if((bytes+=b.length)>4096)return fail(413,'内容过长。');chunks.push(b);}args=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return fail(400,'请求不是有效 JSON。');}
     if(!args||!['create','rename','delete','remove','rename-member'].includes(args.action))return fail(400,'圈名或操作无效。');
-    if(args.action==='rename-member'){if(typeof args.member!=='string'||typeof args.name!=='string')return fail(400,'缺少要重命名的成员或新名称。');try{answer(200,circle.renameMember(args.member,args.name));}catch(e){fail(e.status||500,e.status?e.message:'未能重命名成员。');}return;}
+    if(args.action!=='create' && (typeof args.code!=='string'||!args.code))return fail(400,'缺少目标交流群。');
+    if(args.action==='rename-member'){
+      if(typeof args.member!=='string'||!args.member||typeof args.code!=='string'||!args.code||typeof args.name!=='string')return fail(400,'缺少目标群、成员或新名称。');
+      const member=circle.members.get(args.member);
+      if(!member)return fail(404,'成员已不存在，请刷新看板。');
+      if(member.code!==args.code)return fail(409,'成员已经换群，请刷新看板。');
+      try{answer(200,circle.renameMember(args.member,args.name));}catch(e){fail(e.status||500,e.status?e.message:'未能重命名成员。');}return;
+    }
     if(args.action==='remove'){if(typeof args.code!=='string'||typeof args.member!=='string')return fail(400,'缺少要移出的成员。');try{answer(200,circle.removeMember(args.code,args.member));}catch(e){fail(e.status||500,e.status?e.message:'未能移出成员。');}return;}
     if(args.action==='delete'){if(typeof args.code!=='string')return fail(400,'缺少要删除的协作群。');try{answer(200,circle.deleteRoom(args.code));}catch(e){fail(e.status||500,e.status?e.message:'未能删除协作群。');}return;}
     if(typeof args.name!=='string')return fail(400,'圈名或操作无效。');
