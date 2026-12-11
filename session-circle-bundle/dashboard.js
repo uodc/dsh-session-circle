@@ -1,6 +1,19 @@
 // The global overview is reserved for the authenticated Host owner. A shared-session
 // principal must not see the list of other clients, aliases, or invitation codes.
 export const path = '/session-circle/overview';
+
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (typeof origin !== 'string' || origin === 'null') return false;
+  let originUrl;
+  try { originUrl = new URL(origin); } catch { return false; }
+  if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
+  let hostUrl;
+  try { hostUrl = new URL(`${originUrl.protocol}//${req.headers.host}`); } catch { return false; }
+  // Compare the page origin with the Host the browser actually requested.
+  // A raw listener-address string misses localhost, 127.0.0.1, and [::1].
+  return originUrl.host === hostUrl.host;
+}
 export function installDashboard(ctx, circle) {
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/session-circle/manage',handler:async(req,res)=>{
     const answer=(status,body)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(body));};
@@ -8,8 +21,7 @@ export function installDashboard(ctx, circle) {
     if(req.method!=='POST')return fail(405,'请使用 POST。');
     const admission=ctx.connection.admit(req);
     if(admission.peer?.principal.kind!=='owner')return fail(admission.rejection||403,'仅限已登录的 DSH 所有者。');
-    const expected=`${req.socket?.encrypted?'https':'http'}://${req.headers.host}`;
-    if(req.headers.origin!==expected)return fail(403,'不接受跨站或无来源的操作。');
+    if(!sameOrigin(req))return fail(403,'不接受跨站或无来源的操作。');
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))return fail(415,'请求必须为 JSON。');
     if(Number(req.headers['content-length'])>4096)return fail(413,'内容过长。');
     let args;
