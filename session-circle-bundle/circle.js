@@ -27,7 +27,17 @@ export function envelope(from, to, kind, ticket, text) {
 
 export class Circle {
   constructor({lookup, now = Date.now, store, isArchived}) { this.lookup=lookup; this.now=now; this.store=store; this.isArchived=isArchived; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.restore(); }
-  listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size}));}
+  listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size,members:[...room.values()].map(x=>({id:x.id,name:x.name,archived:this.archived(x.id)}))}));}
+  // Management removal works without opening the target session, so an archived
+  // member can still be taken out of the group from the dashboard.
+  removeMember(code,id) {
+    const room=this.rooms.get(code);
+    if(!room)throw Object.assign(Error('这个交流群已不存在，请刷新看板。'),{status:404});
+    const member=[...room.values()].find(x=>x.id===id);
+    if(!member)throw Object.assign(Error('这个会话不在该交流群中，请刷新看板。'),{status:404});
+    this.leave(id);
+    return {code,id,name:member.name};
+  }
   // An archived session keeps its membership but cannot answer, so it must not be
   // offered as an ask target or reported as an available member.
   archived(id) {try {return this.isArchived?.(id)===true;} catch {return false;}}

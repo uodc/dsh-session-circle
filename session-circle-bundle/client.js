@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       idle:'空闲',running:'运行中',unknown:'未知',recent:'最近问答',emptyHistory:'还没有问答。',
       from:'来自',to:'问',saved:'交流群已更新。',deleted:'交流群已删除。',joined:'已加入交流群。',left:'已移出成员。',
       copied:'邀请码已复制。',copyFail:'请手动复制邀请码：',backendOld:'请完整重启 DSH 以加载新版交流群服务。',
-      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',
+      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',archived:'已归档',removed:'已移出成员。',
       hiddenMembers:'另有 %n 个成员已归档或不可用，暂时收不到消息。',
       pickCircle:'把它加入交流群',already:'这个会话已在交流群中。',missing:'这个会话已归档、已删除或不可用。',
       menuJoin:'加入交流群',menuTarget:'目标会话',choose:'选择交流群',roomHelp:'新建为空群，不会移动任何会话。',
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       idle:'Idle',running:'Running',unknown:'Unknown',recent:'Recent questions',emptyHistory:'No questions yet.',
       from:'From',to:'To',saved:'Group updated.',deleted:'Group deleted.',joined:'Joined the group.',left:'Member removed.',
       copied:'Invite code copied.',copyFail:'Copy this code manually: ',backendOld:'Restart DSH to load the updated group service.',
-      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',
+      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',archived:'Archived',removed:'Member removed.',
       hiddenMembers:'%n member(s) are archived or unavailable and cannot receive messages.',
       pickCircle:'Add it to a group',already:'This session is already in a group.',missing:'This session is archived, deleted, or unavailable.',
       menuJoin:'Join a group',menuTarget:'Session',choose:'Choose a group',roomHelp:'New groups start empty; no session is moved.',
@@ -245,7 +245,15 @@ window.__ModuleLoader__.load({
 
         const list=[...byId.values()], me=byId.get(selected), rooms=data?.rooms||[];
         const room=rooms.find(r=>r.code===roomId)||(!roomId?rooms[0]:null);
-        const members=room?list.filter(x=>x.code===room.code):[];
+        // Host membership is authoritative: it also carries archived sessions that no
+        // longer appear in the workspace catalog, and those must remain removable.
+        const roster=room
+          ? room.members.map(m=>{
+              const live=byId.get(m.id);
+              return {id:m.id,name:m.name,archived:m.archived===true,status:live?.status,title:live?.title||'',history:live?.history||[]};
+            })
+          : [];
+        const members=roster.filter(x=>!x.archived);
         const free=list.filter(x=>!x.code);
         const naming=mode==='new'||mode==='rename';
 
@@ -278,6 +286,19 @@ window.__ModuleLoader__.load({
             if(guided)C(v.code); else S('');
             resetForms();
             say(t('saved'));
+            refresh();
+          }catch(err){say(err.message,'bad');}
+          finally{lock.current=false;if(alive.current)B(false);}
+        }
+
+        async function removeMember(member){
+          if(!room||lock.current)return;
+          lock.current=true;B(true);
+          try{
+            await post({action:'remove',code:room.code,member:member.id});
+            if(!alive.current)return;
+            setMode('');S('');
+            say(t('removed'));
             refresh();
           }catch(err){say(err.message,'bad');}
           finally{lock.current=false;if(alive.current)B(false);}
@@ -415,21 +436,23 @@ window.__ModuleLoader__.load({
             h('div',{className:'dsc-member-main'},
               h('span',{className:'dsc-avatar','aria-hidden':true,style:{'--dsc-accent':accentOf(room.code)}},(x.name||'?').slice(0,1)),
               h('div',{className:'dsc-id'},h('strong',null,x.name),h('small',null,pretty(x))),
-              h('span',{className:'dsc-badge '+(x.status==='running'?'busy':'')},t(['running','idle'].includes(x.status)?x.status:'unknown')),
+              x.archived
+                ? h('span',{className:'dsc-badge'},t('archived'))
+                : h('span',{className:'dsc-badge '+(x.status==='running'?'busy':'')},t(['running','idle'].includes(x.status)?x.status:'unknown')),
               act(
-                h('button',{type:'button','aria-expanded':inspecting,disabled:busy,onClick:()=>{S(x.id);setMode(inspecting?'':'member');}},t('recent')),
+                !x.archived&&h('button',{type:'button','aria-expanded':inspecting,disabled:busy,onClick:()=>{S(x.id);setMode(inspecting?'':'member');}},t('recent')),
                 h('button',{type:'button',disabled:busy,onClick:()=>{S(x.id);setMode('remove');}},t('leaveMember')))),
             inspecting&&renderHistory(x),
             removing&&h('div',{className:'dsc-form'},
               h('p',{className:'dsc-warn'},`${x.name}：${t('askLeaveMember')}`),
               act(
-                h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>command(`leave-if ${room.code}`)},t('confirm')),
+                h('button',{type:'button',className:'dsc-danger',disabled:busy,onClick:()=>removeMember(x)},t('confirm')),
                 h('button',{type:'button',disabled:busy,onClick:()=>setMode('')},t('cancel')))));
         }
 
         function renderRoster(){
-          if(!members.length)return h('p',{className:'dsc-empty'},t('emptyRoster'));
-          return h('ul',{className:'dsc-roster','aria-label':t('room')},...members.map(renderMember));
+          if(!roster.length)return h('p',{className:'dsc-empty'},t('emptyRoster'));
+          return h('ul',{className:'dsc-roster','aria-label':t('room')},...roster.map(renderMember));
         }
 
         function renderDeleteForm(){
@@ -460,7 +483,6 @@ window.__ModuleLoader__.load({
         function renderRoomCard(){
           if(!data)return null;
           if(!room)return h('section',{className:'dsc-card'},h('p',{className:'dsc-empty'},t('view')));
-          const hidden=room.memberCount-members.length;
           return h('section',{className:'dsc-card','aria-label':t('room')},
             cardHead('room',act(
               h('button',{type:'button',disabled:busy,onClick:()=>{D(room.name);setMode('rename');}},t('rename')),
@@ -472,8 +494,7 @@ window.__ModuleLoader__.load({
                 act(h('button',{type:'button',disabled:busy,onClick:()=>{setMode('add');S('');A('');}},t('add')))),
               renderDeleteForm(),
               renderAddForm(),
-              renderRoster(),
-              hidden>0&&h('p',{className:'dsc-note'},t('hiddenMembers').replace('%n',String(hidden)))));
+              renderRoster()));
         }
 
         function renderDashboard(){

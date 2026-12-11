@@ -28,7 +28,7 @@ test('state survives an unload after members joined and is restored on the next 
   first.dispose(); // plugin unload before a restart must keep the circles
 
   const second = make();
-  assert.deepEqual(second.listRooms(), [{ code: room.code, name: '发布联调', memberCount: 1 }]);
+  assert.deepEqual(second.listRooms().map(({code,name,memberCount})=>({code,name,memberCount})), [{ code: room.code, name: '发布联调', memberCount: 1 }]);
   assert.equal(second.member('session-a').name, '前端');
   assert.throws(() => second.ask('session-a', '不存在', 'hi'), /没有成员「不存在」/);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
