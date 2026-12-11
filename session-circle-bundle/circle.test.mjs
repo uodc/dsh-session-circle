@@ -22,13 +22,13 @@ function setup({archived=[]}={}){
   return {agents,cmd,call,usable,start,end};
 }
 function group(f){const r=f.cmd('A',' create 协调');assert.equal(r.kind,'success'); const code=r.text.match(/join (\w+) /)[1];for(const [id,name] of [['B','前端'],['C','测试']])assert.equal(f.cmd(id,` join ${code} ${name}`).kind,'success');return code;}
-test('三方成员：双向点名、并发提问、逆序回答及禁止回复回环',async()=>{
+test('三方成员：双向点名、并发提问、逆序回答及答复不重复投递',async()=>{
   const f=setup();group(f);const roster=await f.call('A','circle_members',{});
   assert.match(roster,/你在本交流群中的名字是「协调」/);
   assert.match(roster,/可点名：前端、测试/);
   await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
-  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}),/本轮不允许此交流群操作/);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
-  for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),false);f.end('A',turn);}
+  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),true);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
+  for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),true);f.end('A',turn);}
   assert.equal(f.usable('A','circle_ask'),true);await f.call('C','circle_ask',{to:'前端',question:'联调好吗？'});assert.equal(f.agents.get('B').queue.length,1);
 });
 test('跨组隔离、重名拒绝、退出撤销排队的问题',async()=>{
@@ -77,4 +77,43 @@ test('archived members leave the askable list and are named separately',async()=
   await assert.rejects(f.call('A','circle_ask',{to:'测试',question:'再试试'}),/会话已归档/);
   await f.call('A','circle_ask',{to:'前端',question:'你还在'});
   assert.equal(f.agents.get('B').queue.length,1);
+});
+
+test('a group conversation may go back and forth several times',async()=>{
+  const f=setup();group(f);
+  // A asks B; B replies; A follows up; B replies again.
+  await f.call('A','circle_ask',{to:'前端',question:'第一问'});
+  const q1=f.start('B',1);
+  await f.call('B','circle_reply',{request_id:q1.source.circleTicket,answer:'第一答'});
+  f.end('B',1);
+  const a1=f.start('A',2);
+  assert.match(a1.content[0].text,/第一答/);
+  // The answering turn may ask again; this is the follow-up.
+  await f.call('A','circle_ask',{to:'前端',question:'追问一'});
+  f.end('A',2);
+  const q2=f.start('B',3);
+  assert.equal(q2.source.circleKind,'question');
+  await f.call('B','circle_reply',{request_id:q2.source.circleTicket,answer:'追问一的答复'});
+  f.end('B',3);
+  const a2=f.start('A',4);
+  assert.match(a2.content[0].text,/追问一的答复/);
+  f.end('A',4);
+  await f.call('A','circle_ask',{to:'前端',question:'第三问'});
+  assert.equal(f.agents.get('B').queue.length,1);
+});
+
+test('one peer turn sends at most two questions and a long chain stops for the user',async()=>{
+  const f=setup();group(f);
+  await f.call('A','circle_ask',{to:'前端',question:'开始'});
+  const q=f.start('B',1);
+  await f.call('B','circle_ask',{to:'协调',question:'追问一'});
+  await f.call('B','circle_ask',{to:'协调',question:'追问二'});
+  await assert.rejects(f.call('B','circle_ask',{to:'协调',question:'追问三'}),/本轮已经发出 2 个问题/);
+  await f.call('B','circle_reply',{request_id:q.source.circleTicket,answer:'好'});
+  f.end('B',1);
+  // Directly verify the bound with a small dedicated circle.
+  const s=new (await import('./circle.js')).Circle({lookup:()=>({followup(){},inbox:{remove(){}}})});
+  s.command('x','create X');s.command('y',`join ${s.member('x').code} Y`);
+  for(let i=0;i<8;i++) s.ask(i%2?'y':'x',i%2?'X':'Y','ping',i);
+  assert.throws(()=>s.ask('x','Y','too deep',8),/已经来回 8 次/);
 });

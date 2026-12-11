@@ -2,6 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 export const HELP = `会话交流群 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
 const limit = 4000, ttl = 30 * 60_000;
+// A conversation may go back and forth this many times before it must return to the
+// user; without a bound two sessions that keep replying would ping-pong forever.
+export const MAX_CHAIN = 8;
+export const MAX_ASKS_PER_TURN = 2;
 function alias(x) {
   if (typeof x !== 'string' || !/^[\p{L}\p{N}_-]{1,24}$/u.test(x.normalize('NFC'))) throw Error('别名限 1–24 个字母、汉字、数字、下划线或短横线，不含空格。');
   return x.normalize('NFC');
@@ -26,7 +30,7 @@ export function envelope(from, to, kind, ticket, text) {
 }
 
 export class Circle {
-  constructor({lookup, now = Date.now, store, isArchived}) { this.lookup=lookup; this.now=now; this.store=store; this.isArchived=isArchived; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.restore(); }
+  constructor({lookup, now = Date.now, store, isArchived}) { this.lookup=lookup; this.now=now; this.store=store; this.isArchived=isArchived; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.tickets=new Map(); this.restore(); }
   listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size,members:[...room.values()].map(x=>({id:x.id,name:x.name,archived:this.archived(x.id)}))}));}
   // Management removal works without opening the target session, so an archived
   // member can still be taken out of the group from the dashboard.
@@ -111,16 +115,21 @@ export class Circle {
   }
   expire() {const t=this.now(); for(const q of this.pending.values()) if(q.until<=t) this.close(q,'已超时',true);}
   leave(id) {const m=this.members.get(id); if(!m)return; this.members.delete(id); m.room.delete(m.name); if(!m.room.size&&m.room.temporary)this.rooms.delete(m.code); for(const q of this.pending.values()) if(q.from===m||q.to===m)this.close(q,'成员已退出',true); this.persist();}
-  ask(id,name,text) {
-    this.expire(); const from=this.member(id), to=from.room.get(alias(name)); text=body(text);
+  chainDepth(ticket) {return this.tickets.get(ticket) ?? 0;}
+  ask(id,name,text,depth=0) {
+    this.expire();
+    if(depth>=MAX_CHAIN) throw Error(`这段对话已经来回 ${MAX_CHAIN} 次，为避免自动循环，请让用户在任一成员的会话里继续推进。`); const from=this.member(id), to=from.room.get(alias(name)); text=body(text);
     if(to===from) throw Error(`「${from.name}」就是你自己在本交流群中的名字，不能向自己提问。${this.rosterText(from)}`);
     if(!to) throw Error(`本交流群中没有成员「${name}」。${this.rosterText(from)}`);
     if(this.archived(to.id)) throw Error(`「${name}」的会话已归档，暂时无法接收消息。请先在 DSH 会话列表恢复该会话，或把它移出本交流群。${this.rosterText(from)}`);
     const agent=this.lookup(to.id); if(!agent)throw Error('目标会话不在线，未投递。');
     const qs=[...this.pending.values()]; if(qs.filter(q=>q.from===from).length>=8 || qs.filter(q=>q.to===to).length>=8) throw Error('同时在途问题已达上限（每个成员收、发各 8 个）。请等待已有答复。');
     const ticket=randomUUID(), msg=envelope(from,to,'question',ticket,text);
-    const q={ticket,from,to,messageId:msg.id,until:this.now()+ttl,rows:[this.note(from,to.name,'问',ticket),this.note(to,from.name,'来自',ticket)]};
+    const q={ticket,from,to,messageId:msg.id,until:this.now()+ttl,depth,rows:[this.note(from,to.name,'问',ticket),this.note(to,from.name,'来自',ticket)]};
     this.pending.set(ticket,q);
+    // Tickets outlive their pending question so the answering turn can compute its depth.
+    this.tickets.set(ticket,depth);
+    if(this.tickets.size>256)this.tickets.delete(this.tickets.keys().next().value);
     try {agent.followup(msg);} catch(e) {this.close(q,'投递异常，请核对目标队列'); throw e;}
     return `你是「${from.name}」。问题已排队给「${to.name}」，尚未收到答复。编号 ${ticket}。不用轮询，可以结束当前轮次；答复会自动回到这里。`;
   }
