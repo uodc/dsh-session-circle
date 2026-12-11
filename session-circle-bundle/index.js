@@ -1,9 +1,11 @@
 import { Circle } from './circle.js';
 import { installDashboard } from './dashboard.js';
+import { fileStore, profileDirFrom, stateFile } from './store.js';
 
 export const inject = ['tools', 'commands', 'agents'];
 export function apply(ctx) {
-  const circle = new Circle({lookup:id=>ctx.agents.get(id)});
+  // Durable state lives beside the profile, not inside the session log.
+  const circle = new Circle({lookup:id=>ctx.agents.get(id), store:fileStore(stateFile(profileDirFrom(ctx)))});
   ctx.inject(['webServer','connection','sessionTitle','agents'], web=>installDashboard(web,circle));
   const active = new Map(); // Peer-origin turns only. Never infer origin from message text.
   ctx.on('agent/inbox/claimed', ({agent, message, turn})=>{
@@ -26,8 +28,8 @@ export function apply(ctx) {
     const q=circle.pending.get(info.ticket);
     if(q && info.kind==='question' && q.to.id===session.id)circle.close(q,'对方结束本轮，未发回答复');
   });
-  ctx.on('agent/disposed',({agent})=>{active.delete(agent.id);circle.leave(agent.id);});
-  ctx.effect(()=>()=>{for(const id of [...circle.members.keys()])circle.leave(id);active.clear();});
+  ctx.on('agent/disposed',({agent})=>{active.delete(agent.id);});
+  ctx.effect(()=>()=>{circle.dispose();active.clear();});
   ctx.effect(()=>ctx.commands.register({name:'circle',description:'会话协作圈：创建、邀请、查看或退出多会话问答组',input:{hint:'create 别名 | join 邀请码 别名 | status | invite | leave'},recordInput:false,
     handler:({agent,rawInput})=>{try{return {kind:'success',text:circle.command(agent.id,rawInput)};} catch(e){return {kind:'error',text:e.message};}}
   }));

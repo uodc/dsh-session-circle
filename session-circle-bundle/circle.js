@@ -19,7 +19,7 @@ export function envelope(from, kind, ticket, text) {
 }
 
 export class Circle {
-  constructor({lookup, now = Date.now}) { this.lookup=lookup; this.now=now; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); }
+  constructor({lookup, now = Date.now, store}) { this.lookup=lookup; this.now=now; this.store=store; this.rooms=new Map(); this.members=new Map(); this.pending=new Map(); this.restore(); }
   listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size}));}
   roomName(raw,except) {
     const name=typeof raw==='string'?raw.normalize('NFC').trim():'';
@@ -31,13 +31,14 @@ export class Circle {
     if(this.rooms.size>=128)throw Object.assign(Error('协作圈数量已达上限（128）。'),{status:409});
     const code=randomBytes(9).toString('hex');
     let suggested=raw;
-    if(temporary){let n=1;const used=new Set([...this.rooms.values()].map(r=>r.label));while(used.has(`协作圈 ${n}`))n++;suggested=`协作圈 ${n}`;}
+    if(temporary){let n=1;while([...this.rooms.values()].some(r=>r.label.toLowerCase()===`协作圈 ${n}`.toLowerCase()))n++;suggested=`协作圈 ${n}`;}
     const name=this.roomName(suggested), room=new Map();
     room.label=name;room.temporary=temporary;this.rooms.set(code,room);
+    if(!temporary)this.persist();
     return {code,name};
   }
   renameRoom(code,raw){const room=this.rooms.get(code);if(!room)throw Object.assign(Error('这个圈已不存在，请刷新看板。'),{status:404});
-    const name=this.roomName(raw,room);room.label=name;room.temporary=false;return {code,name};}
+    const name=this.roomName(raw,room);room.label=name;room.temporary=false;this.persist();return {code,name};}
   member(id) { const m=this.members.get(id); if (!m) throw Error('尚未加入协作圈。请先输入 /circle。'); return m; }
   command(id, input) {
     this.expire();
@@ -52,7 +53,7 @@ export class Circle {
       if(!room) throw Error('邀请码无效或协作圈已经结束，请向成员确认 /circle invite。');
       if(room.has(name)) throw Error('这个别名已被占用，请换一个。');
       if(room.size>=32) throw Error('协作圈已达到 32 个会话上限。');
-      const m={id,name,code,room,history:[]}; room.set(name,m); this.members.set(id,m); this.rooms.set(code,room);
+      const m={id,name,code,room,history:[]}; room.set(name,m); this.members.set(id,m); this.rooms.set(code,room); this.persist();
       return `你已作为「${name}」${cmd==='create'?'创建':'加入'}协作圈。成员：${[...room.keys()].join('、')}。\n在其他会话输入：/circle join ${code} 新成员别名\n成员可以相互唤醒并消耗模型额度。输入 /circle status 查看状态，/circle leave 退出。`;
     }
     // The dashboard confirms one specific membership, never a later membership of the same session.
@@ -72,7 +73,7 @@ export class Circle {
     if(remove) this.lookup(q.to.id)?.inbox.remove(q.messageId);
   }
   expire() {const t=this.now(); for(const q of this.pending.values()) if(q.until<=t) this.close(q,'已超时',true);}
-  leave(id) {const m=this.members.get(id); if(!m)return; this.members.delete(id); m.room.delete(m.name); if(!m.room.size&&m.room.temporary)this.rooms.delete(m.code); for(const q of this.pending.values()) if(q.from===m||q.to===m)this.close(q,'成员已退出',true);}
+  leave(id) {const m=this.members.get(id); if(!m)return; this.members.delete(id); m.room.delete(m.name); if(!m.room.size&&m.room.temporary)this.rooms.delete(m.code); for(const q of this.pending.values()) if(q.from===m||q.to===m)this.close(q,'成员已退出',true); this.persist();}
   ask(id,name,text) {
     this.expire(); const from=this.member(id), to=from.room.get(alias(name)); text=body(text);
     if(!to || to===from) throw Error('只能点名同组的其他成员。用 circle_members 查看别名。');
@@ -93,5 +94,26 @@ export class Circle {
     this.close(q,'答复已排队');
     try {agent.followup(envelope(to,'answer',ticket,text));} catch(e){for(const r of q.rows)r.state='答复投递异常';throw e;}
     return `答复已排队给「${q.from.name}」。此问题已关闭。`;
+  }
+  snapshot() {
+    return {version:1,rooms:[...this.rooms].map(([code,room])=>({code,name:room.label,temporary:room.temporary,members:[...room.values()].map(({id,name,history})=>({id,name,history}))}))};
+  }
+  persist() { this.store?.save(this.snapshot()); }
+  dispose() { this.persist(); }
+  restore() {
+    let saved;
+    try { saved=this.store?.load(); } catch { return; }
+    if (!saved) return;
+    if (saved.version!==1 || !Array.isArray(saved.rooms)) return;
+    for (const item of saved.rooms) {
+      if (typeof item.code!=='string' || typeof item.name!=='string' || !Array.isArray(item.members)) continue;
+      const room=new Map(); room.label=item.name; room.temporary=item.temporary===true;
+      for (const member of item.members) {
+        if (typeof member.id!=='string' || typeof member.name!=='string') continue;
+        const value={id:member.id,name:member.name,code:item.code,room,history:Array.isArray(member.history)?member.history.slice(-48):[]};
+        room.set(member.name,value); this.members.set(member.id,value);
+      }
+      this.rooms.set(item.code,room);
+    }
   }
 }

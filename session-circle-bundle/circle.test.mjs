@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {apply} from './index.js';
@@ -6,7 +9,9 @@ import {Circle} from './circle.js';
 function setup(){
   const agents=new Map(), tools=new Map(), events=new Map(), commands=new Map();
   const reg=(map,key,v)=>(map.set(key,v),()=>map.delete(key));
+  process.env.DSH_PROFILE_DIR=mkdtempSync(join(tmpdir(),'circle-test-'));
   const ctx={inject:()=>{},agents:{get:id=>agents.get(id)},effect:fn=>fn(),on:(k,fn)=>events.set(k,fn),tools:{register:(d,o)=>reg(tools,d.name,[d,o])},commands:{register:d=>reg(commands,d.name,d)}};
+
   apply(ctx);
   for(const id of ['A','B','C','D']) {const queue=[];agents.set(id,{id,queue,followup:m=>queue.push(m),inbox:{remove:id=>{const i=queue.findIndex(m=>m.id===id);if(i>=0)queue.splice(i,1);}}});}
   const cmd=(id,rawInput)=>commands.get('circle').handler({agent:agents.get(id),rawInput});
