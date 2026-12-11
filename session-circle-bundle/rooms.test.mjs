@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {Circle} from './circle.js';
+import {installDashboard} from './dashboard.js';
+
+function setup(){
+  const circle=new Circle({lookup:()=>undefined}),routes=new Map();
+  installDashboard({effect:f=>f(),webServer:{register:r=>{routes.set(r.path,r);return()=>routes.delete(r.path);}},connection:{admit:req=>req.headers.cookie==='ok'?{peer:{principal:{kind:'owner'}}}:req.headers.cookie==='shared'?{peer:{principal:{kind:'guest'}}}:{rejection:401}}},circle);
+  async function post(payload,headers={},chunks,method='POST'){
+    const req=Object.assign(Readable.from(chunks??[Buffer.from(JSON.stringify(payload))]),{method,headers:{cookie:'ok',host:'localhost:5000',origin:'http://localhost:5000','content-type':'application/json',...headers}});
+    let status,body;await routes.get('/session-circle/manage').handler(req,{writeHead(s){status=s;},end(b){body=JSON.parse(b);}});return {status,body};
+  }
+  return {circle,post};
+}
+test('create a second circle with no session; rename without changing membership, invite or pending question',async()=>{
+  const {circle:c,post}=setup();const make=name=>post({action:'create',name});const {body:a,status}=await make('  研发  ');assert.equal(status,200);assert.equal(a.name,'研发');c.command('one',`join ${a.code} 一`);c.command('two',`join ${a.code} 二`);c.lookup=()=>({followup(){},inbox:{remove(){}}});c.ask('one','二','状态？');const {body:b}=await make('发布');assert.notEqual(a.code,b.code);assert.deepEqual(c.listRooms(),[{...a,memberCount:2},{...b,memberCount:0}]);
+  const rename=await post({action:'rename',name:'接口组',code:a.code});assert.deepEqual(rename.body,{name:'接口组',code:a.code});assert.equal(c.member('one').code,a.code);assert.equal(c.pending.size,1);c.leave('one');c.leave('two');assert.equal(c.listRooms().length,2);c.command('three',`join ${a.code} 三`);assert.equal(c.member('three').name,'三');
+});
+test('name validation: normalization, duplicate, invalid/unknown name and reasonable bound',()=>{const {circle:c}=setup();const x=c.createRoom('café');assert.throws(()=>c.createRoom('CAFE\u0301'),{status:409});assert.throws(()=>c.createRoom('x'.repeat(41)),{status:400});assert.throws(()=>c.renameRoom(x.code,'a\nb'),{status:400});assert.throws(()=>c.renameRoom('missing','new'),{status:404});assert.equal(c.listRooms()[0].name,'café');for(let i=1;i<128;i++)c.createRoom(`圈${i}`);assert.throws(()=>c.createRoom('过多'),{status:409});});
+test('temporary command-created circles still work, renaming keeps their identity',()=>{const {circle:c}=setup();c.command('a','create A');let a=c.member('a').code;assert.ok(c.listRooms()[0].name);c.leave('a');assert.equal(c.rooms.size,0);c.command('b','create B');a=c.member('b').code;c.renameRoom(a,'保留圈');c.leave('b');assert.deepEqual(c.listRooms(),[{code:a,name:'保留圈',memberCount:0}]);});
+test('mutations reject unauthorized, cross-origin, invalid and oversized requests without changing rooms',async()=>{const {circle,post}=setup(),payload={action:'create',name:'研发'};for(const [headers,chunks,status] of [[{cookie:''},null,401],[{cookie:'shared'},null,403],[{origin:'https://other.test'},null,403],[{origin:undefined},null,403],[{'content-type':'text/plain'},null,415],[{'content-length':'5000'},null,413],[{},[Buffer.alloc(2100),Buffer.alloc(2000)],413],[{},[Buffer.from('{')],400]]){const r=await post(payload,headers,chunks);assert.equal(r.status,status);assert.ok(r.body.error);}assert.equal((await post(payload,{},null,'GET')).status,405);assert.equal(circle.rooms.size,0);});

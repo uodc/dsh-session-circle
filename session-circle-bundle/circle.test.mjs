@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {apply} from './index.js';
+import {Circle} from './circle.js';
+
+function setup(){
+  const agents=new Map(), tools=new Map(), events=new Map(), commands=new Map();
+  const reg=(map,key,v)=>(map.set(key,v),()=>map.delete(key));
+  const ctx={inject:()=>{},agents:{get:id=>agents.get(id)},effect:fn=>fn(),on:(k,fn)=>events.set(k,fn),tools:{register:(d,o)=>reg(tools,d.name,[d,o])},commands:{register:d=>reg(commands,d.name,d)}};
+  apply(ctx);
+  for(const id of ['A','B','C','D']) {const queue=[];agents.set(id,{id,queue,followup:m=>queue.push(m),inbox:{remove:id=>{const i=queue.findIndex(m=>m.id===id);if(i>=0)queue.splice(i,1);}}});}
+  const cmd=(id,rawInput)=>commands.get('circle').handler({agent:agents.get(id),rawInput});
+  const usable=(id,name)=>tools.get(name)[1].when({agent:agents.get(id)});
+  const call=(id,name,args)=>tools.get(name)[0].execute(args,{agent:agents.get(id),signal:new AbortController().signal});
+  const start=(id,turn)=>{const a=agents.get(id),m=a.queue.shift();events.get('agent/inbox/claimed')({agent:a,message:m,turn});return m;};
+  const end=(id,turn)=>events.get('session/event')({id},{type:'turn/end',data:{turn,reason:{kind:'completed'}}});
+  return {agents,cmd,call,usable,start,end};
+}
+function group(f){const r=f.cmd('A',' create 协调');assert.equal(r.kind,'success'); const code=r.text.match(/join (\w+) /)[1];for(const [id,name] of [['B','前端'],['C','测试']])assert.equal(f.cmd(id,` join ${code} ${name}`).kind,'success');return code;}
+test('三方成员：双向点名、并发提问、逆序回答及禁止回复回环',async()=>{
+  const f=setup();group(f);assert.equal(await f.call('A','circle_members',{}),'协调、前端、测试');
+  await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
+  for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}));await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
+  for(const [turn,id] of [[2,'C'],[3,'B']]) {const m=f.start('A',turn);assert.equal(m.source.senderSessionId,id);assert.equal(f.usable('A','circle_reply'),false);assert.equal(f.usable('A','circle_ask'),false);f.end('A',turn);}
+  assert.equal(f.usable('A','circle_ask'),true);await f.call('C','circle_ask',{to:'前端',question:'联调好吗？'});assert.equal(f.agents.get('B').queue.length,1);
+});
+test('跨组隔离、重名拒绝、退出撤销排队的问题',async()=>{
+  const f=setup();const code=group(f);assert.equal(f.usable('D','circle_ask'),false);assert.equal(f.cmd('D',`join ${code} 测试`).kind,'error');f.cmd('D','create 外部');await assert.rejects(f.call('D','circle_ask',{to:'前端',question:'不可跨组'}));await assert.rejects(f.call('A','circle_ask',{to:'协调',question:'自己'}));await f.call('A','circle_ask',{to:'前端',question:'取消我'});f.cmd('A','leave');assert.equal(f.agents.get('B').queue.length,0);assert.match(f.cmd('B','status').text,/成员已退出/);
+});
+test('工具只允许原定成员在相应提问轮次答复；遗漏回复有状态',async()=>{
+  const f=setup();group(f);await f.call('A','circle_ask',{to:'前端',question:'1'});await f.call('A','circle_ask',{to:'测试',question:'2'});const b=f.start('B',8),c=f.start('C',2);await assert.rejects(f.call('B','circle_reply',{request_id:c.source.circleTicket,answer:'不应投递'}));assert.equal(f.agents.get('A').queue.length,0);f.end('B',8);assert.match(f.cmd('A','status').text,/未发回答复/);await assert.rejects(f.call('B','circle_reply',{request_id:b.source.circleTicket,answer:'过期'}));
+});
+test('运行时边界：超时、离线、队列限制及空白输入',()=>{
+  let t=0;const agent={followup(){},inbox:{remove(){}}};let online=true;const s=new Circle({now:()=>t,lookup:()=>online?agent:undefined});s.command('a','create A');s.command('b',`join ${s.member('a').code} B`);assert.throws(()=>s.ask('a','B','   '));for(let i=0;i<8;i++)s.ask('a','B','test');assert.throws(()=>s.ask('a','B','overflow'));t=31*60_000;assert.match(s.command('a','status'),/已超时/);assert.equal(s.pending.size,0);online=false;assert.throws(()=>s.ask('a','B','offline'),/不在线/);
+});
