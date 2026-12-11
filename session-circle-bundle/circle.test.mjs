@@ -210,3 +210,77 @@ test('the rename tool changes only the circle alias',async()=>{
   await assert.rejects(f.call('B','circle_rename',{name:'a b'}),/别名限/);
   await assert.rejects(f.call('D','circle_rename',{name:'x'}),/本轮不允许此交流群操作/);
 });
+
+test('A→B→C→B→A: 子任务异步结束后，B 可精确答复原工单一次',async()=>{
+  const f=setup();group(f);
+  await f.call('A','circle_ask',{to:'前端',question:'请基于测试结果判断能否发布'});
+  const root=f.start('B',1).source.circleTicket;
+  assert.equal(f.usable('B','circle_leave'),false);assert.equal(f.usable('B','circle_rename'),false);
+  await f.call('B','circle_ask',{to:'测试',question:'跑测结果？'});f.end('B',1);
+  assert.match(f.cmd('A','status').text,/等待下游/);
+  const child=f.start('C',1).source.circleTicket;
+  await f.call('C','circle_reply',{request_id:child,answer:'全部通过'});f.end('C',1);
+  const result=f.start('B',2);assert.match(result.content[0].text,new RegExp(root));
+  await assert.rejects(f.call('B','circle_reply',{request_id:child,answer:'误选工单'}));
+  await f.call('B','circle_reply',{request_id:root,answer:'测试已通过，可以发布'});
+  await assert.rejects(f.call('B','circle_reply',{request_id:root,answer:'重复'}));f.end('B',2);
+  const final=f.start('A',2);assert.equal(final.source.circleTicket,root);assert.match(final.content[0].text,/可以发布/);
+});
+
+test('过期、换群，以及退出再加入同一群后的旧回信都不可派工',async()=>{
+  for(const same of [true,false]){
+    const f=setup(),old=group(f);const other=f.cmd('D','create 前端').text.match(/join (\w+) /)[1];
+    await f.call('A','circle_ask',{to:'前端',question:'早先任务'});const q=f.start('B',1);
+    await f.call('B','circle_reply',{request_id:q.source.circleTicket,answer:'旧群答复'});f.end('B',1);
+    const captured=f.agents.get('A').queue[0];f.cmd('A','leave');f.cmd('A',`join ${same?old:other} 协调`);
+    assert.equal(f.agents.get('A').queue.length,0);
+    // A stale message restored by the host is still a peer turn, never user authority.
+    f.agents.get('A').queue.push(captured);f.start('A',2);
+    for(const k of ['circle_ask','circle_reply','circle_join','circle_leave','circle_rename'])assert.equal(f.usable('A',k),false);
+    await assert.rejects(f.call('A','circle_ask',{to:'前端',question:'追问错群'}));f.end('A',2);
+    assert.equal(f.usable('A','circle_ask'),true);
+  }
+});
+
+test('无效目标不扣答复轮唯一追问额度，成功投递才计数',async()=>{
+  const f=setup();group(f);await f.call('A','circle_ask',{to:'前端',question:'准备好了吗'});
+  const q=f.start('B',1);await f.call('B','circle_reply',{request_id:q.source.circleTicket,answer:'已完成'});f.end('B',1);f.start('A',1);
+  await assert.rejects(f.call('A','circle_ask',{to:'拼错了',question:'实际进度？'}),/没有成员/);
+  await f.call('A','circle_ask',{to:'前端',question:'实际进度？'});
+  await assert.rejects(f.call('A','circle_ask',{to:'前端',question:'再来一轮？'}),/只允许追问一次/);
+});
+
+test('延迟问答不受其他256次问答干扰，过期票据不再领取',()=>{
+  let tm=0;const queue=new Map(),lookup=id=>({followup:m=>{queue.set(id,m);},inbox:{remove(){}}});
+  const c=new Circle({lookup,now:()=>tm});c.command('a','create A');for(const n of ['b','c','d'])c.command(n,`join ${c.member('a').code} ${n.toUpperCase()}`);
+  c.ask('a','B','边界工单',7);const original=queue.get('b');
+  for(let i=0;i<257;i++){c.ask('c','D','独立工单');c.reply('d',queue.get('d').source.circleTicket,'独立结果');c.claim('c',queue.get('c'));}
+  assert.equal(c.claim('b',original).depth,7);c.reply('b',original.source.circleTicket,'原工单结果');const ans=queue.get('a');assert.equal(c.claim('a',ans).depth,7);assert.equal(c.claim('a',ans),null);
+  c.ask('a','B','待超时');const stale=queue.get('b');tm=31*60_000;assert.equal(c.claim('b',stale),null);assert.equal(c.pending.size,0);
+});
+
+test('换群校验失败不离开原群，不删除已排队问题',()=>{
+  const f=setup(),old=group(f),other=f.cmd('D','create 保留名').text.match(/join (\w+) /)[1];
+  return f.call('A','circle_ask',{to:'前端',question:'应保留'}).then(()=>{
+    for(const invalid of ['000000000000000000 新名',`${other} 保留名`,`${other} 错!`]){assert.equal(f.cmd('A',`switch ${invalid}`).kind,'error');assert.match(f.cmd('A','status').text,new RegExp(old));assert.equal(f.agents.get('B').queue.length,1);}
+    f.cmd('A',`switch ${other} 新名`);assert.match(f.cmd('A','status').text,new RegExp(other));assert.equal(f.agents.get('B').queue.length,0);
+  });
+});
+
+test('下游未答或取消时上游进入终态；返回的另一份结果仍可用于汇总',async()=>{
+  const f=setup(),code=group(f);f.cmd('D',`join ${code} 数据`);
+  const ask=(id,to)=>f.call(id,'circle_ask',{to,question:'进展？'});
+  await ask('A','前端');const first=f.start('B',1).source.circleTicket;await ask('B','测试');f.end('B',1);f.start('C',1);f.end('C',1);
+  assert.match(f.cmd('A','status').text,/下游未返回有效答复/);await assert.rejects(f.call('B','circle_reply',{request_id:first,answer:'迟到'}));
+  await ask('A','前端');const next=f.start('B',2).source.circleTicket;
+  await ask('B','测试');await ask('B','数据');f.end('B',2);const c=f.start('C',2);
+  await f.call('C','circle_reply',{request_id:c.source.circleTicket,answer:'测试做好'});f.end('C',2);
+  f.start('B',3);f.start('D',1);f.end('D',1);
+  await f.call('B','circle_reply',{request_id:next,answer:'测试已完成，数据未回复'});f.end('B',3);
+  assert.equal(f.start('A',3).source.circleTicket,next);
+});
+test('目标群满，源成员保留原身份与未完成问答',()=>{
+  const c=new Circle({lookup:()=>({followup(){},inbox:{remove(){}}})});c.command('first','create A');const orig=c.member('first');c.command('peer',`join ${orig.code} B`);c.ask('first','B','保留问题');
+  const {code}=c.createRoom('满群');for(let n=0;n<32;n++)c.command(`s${n}`,`join ${code} s${n}`);
+  assert.throws(()=>c.command('first',`switch ${code} C`),/上限/);assert.equal(c.member('first'),orig);assert.equal(c.pending.size,1);
+});
