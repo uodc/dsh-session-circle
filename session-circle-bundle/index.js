@@ -75,6 +75,19 @@ export function apply(ctx) {
     const name=given||`成员${String(id).slice(-4)}`;
     return circle.command(id,`join ${code} ${name}`);
   },{memberOnly:false});
+  tool('circle_leave','Leave the session group this session currently belongs to. Use it when the user asks to leave the group; leaving cancels this session\'s open questions.',{},()=>true,id=>{
+    const here=circle.members.get(id);
+    if(!here)throw Error('本会话当前不属于任何交流群。');
+    const label=here.room.label;
+    circle.command(id,'leave');
+    return `已退出交流群「${label}」。本会话相关的待答问题已取消；要再次加入需要邀请码。`;
+  });
+  tool('circle_rename','Rename how this session appears in its session group. Use it when the user asks to change the name others see.',{name:'New name inside the group: 1-24 letters, digits, _ or -'},()=>true,(id,a)=>{
+    const name=String(a.name??'').trim();
+    if(!name)throw Error('请提供新的群内名称。');
+    const result=circle.renameMember(id,name);
+    return `你在交流群中的名字已改为「${result.name}」。`;
+  });
   tool('circle_members','List this session group: your own group alias and the aliases you can ask. These aliases exist only inside the group; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
   tool('circle_ask','Ask one named member of your session group: a question, a follow-up, or a work request. It wakes a separate session, which acts under its own permissions. The reply comes back asynchronously, so end the turn instead of polling.',{to:'Group alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},()=>true,(id,a)=>{
     const peer=active.get(id);

@@ -44,7 +44,8 @@ export function installDashboard(ctx, circle) {
     if(Number(req.headers['content-length'])>4096)return fail(413,'内容过长。');
     let args;
     try{const chunks=[];let bytes=0;for await(const chunk of req){const b=Buffer.from(chunk);if((bytes+=b.length)>4096)return fail(413,'内容过长。');chunks.push(b);}args=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return fail(400,'请求不是有效 JSON。');}
-    if(!args||!['create','rename','delete','remove'].includes(args.action))return fail(400,'圈名或操作无效。');
+    if(!args||!['create','rename','delete','remove','rename-member'].includes(args.action))return fail(400,'圈名或操作无效。');
+    if(args.action==='rename-member'){if(typeof args.member!=='string'||typeof args.name!=='string')return fail(400,'缺少要重命名的成员或新名称。');try{answer(200,circle.renameMember(args.member,args.name));}catch(e){fail(e.status||500,e.status?e.message:'未能重命名成员。');}return;}
     if(args.action==='remove'){if(typeof args.code!=='string'||typeof args.member!=='string')return fail(400,'缺少要移出的成员。');try{answer(200,circle.removeMember(args.code,args.member));}catch(e){fail(e.status||500,e.status?e.message:'未能移出成员。');}return;}
     if(args.action==='delete'){if(typeof args.code!=='string')return fail(400,'缺少要删除的协作群。');try{answer(200,circle.deleteRoom(args.code));}catch(e){fail(e.status||500,e.status?e.message:'未能删除协作群。');}return;}
     if(typeof args.name!=='string')return fail(400,'圈名或操作无效。');

@@ -61,4 +61,7 @@ test('a session already in a group opens that group; members can open their sess
   open.props.onClick();
   assert.deepEqual(opened,['mine']);
   assert.equal(nodes.filter(n=>n.type==='button'&&text(n)==='openSession').length,2);
+  // Each member alias carries a small pencil button for renaming.
+  const pencils=nodes.filter(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('pencilHint'));
+  assert.equal(pencils.length,2);
 });

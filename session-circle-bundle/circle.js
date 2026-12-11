@@ -45,6 +45,19 @@ export class Circle {
   listRooms() {return [...this.rooms].map(([code,room])=>({code,name:room.label,memberCount:room.size,members:[...room.values()].map(x=>({id:x.id,name:x.name,archived:this.archived(x.id)}))}));}
   // Management removal works without opening the target session, so an archived
   // member can still be taken out of the group from the dashboard.
+  // Renaming keeps the same membership and history, only the alias used in this group.
+  renameMember(id,raw) {
+    const member=this.members.get(id);
+    if(!member)throw Object.assign(Error('本会话不在任何交流群中。'),{status:404});
+    const name=alias(raw);
+    if(member.room.has(name)&&name!==member.name)throw Object.assign(Error('这个名称已被群内其他成员使用，请换一个。'),{status:409});
+    if(name===member.name)return {code:member.code,id,name};
+    member.room.delete(member.name);
+    member.name=name;
+    member.room.set(name,member);
+    this.persist();
+    return {code:member.code,id,name};
+  }
   removeMember(code,id) {
     const room=this.rooms.get(code);
     if(!room)throw Object.assign(Error('这个交流群已不存在，请刷新看板。'),{status:404});

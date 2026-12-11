@@ -74,3 +74,26 @@ test('an archived member stays listed and can be removed through the management 
   assert.equal((await post({action:'remove',code:room.code,member:'gone'})).status,404);
   assert.equal((await post({action:'remove',code:room.code})).status,400);
 });
+
+test('a member can be renamed from the dashboard without losing history or pending questions',async()=>{
+  const {circle:c,post}=setup();
+  const {body:room}=await post({action:'create',name:'改名群'});
+  c.lookup=()=>({followup(){},inbox:{remove(){}}});
+  c.command('one',`join ${room.code} 旧名`);
+  c.command('two',`join ${room.code} 另一位`);
+  c.ask('one','另一位','还在吗');
+  assert.equal(c.pending.size,1);
+  const renamed=await post({action:'rename-member',member:'one',name:'新名'});
+  assert.equal(renamed.status,200);
+  assert.deepEqual({code:renamed.body.code,id:renamed.body.id,name:renamed.body.name},{code:room.code,id:'one',name:'新名'});
+  assert.equal(c.member('one').name,'新名');
+  assert.equal(c.pending.size,1);
+  assert.equal(c.listRooms()[0].members.find(m=>m.id==='one').name,'新名');
+  // Duplicate names and invalid ones are refused.
+  assert.equal((await post({action:'rename-member',member:'one',name:'另一位'})).status,409);
+  assert.equal((await post({action:'rename-member',member:'one',name:'空格 不行'})).status,500);
+  assert.equal((await post({action:'rename-member',member:'missing',name:'x'})).status,404);
+  assert.equal((await post({action:'rename-member',member:'one'})).status,400);
+  // Renaming to the same value is a no-op.
+  assert.deepEqual((await post({action:'rename-member',member:'one',name:'新名'})).body,{code:room.code,id:'one',name:'新名'});
+});

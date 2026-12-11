@@ -184,3 +184,29 @@ test('a session that has never joined can use the invite code it was given',asyn
   await assert.rejects(f.call('D','circle_join',{code:'not-a-code',name:'x'}),/18 位十六进制/);
     await assert.rejects(f.call('C','circle_join',{code:'aaaaaaaaaaaaaaaaaa',name:'x'}),/邀请码无效/);
 });
+
+test('a member can leave the group through the callable tool',async()=>{
+  const f=setup();group(f);
+  assert.equal(f.usable('A','circle_leave'),true);
+  const left=await f.call('A','circle_leave',{});
+  assert.match(left,/已退出交流群「/);
+  assert.equal(f.usable('A','circle_leave'),false);
+  assert.equal(f.usable('A','circle_join'),true);
+  await assert.rejects(f.call('A','circle_leave',{}),/本轮不允许此交流群操作/);
+  assert.equal(f.cmd('B','status').kind,'success');
+  assert.match(f.cmd('B','status').text,/可点名：测试|可点名：/);
+});
+
+test('the rename tool changes only the circle alias',async()=>{
+  const f=setup();group(f);
+  const out=await f.call('B','circle_rename',{name:'前端二'});
+  assert.match(out,/名字已改为「前端二」/);
+  const roster=await f.call('A','circle_members',{});
+  assert.match(roster,/可点名：.*前端二/);
+  assert.doesNotMatch(roster,/可点名：[^\n]*前端[^二]/);
+  assert.match(f.cmd('A','status').text,/前端二/);
+  await assert.rejects(f.call('B','circle_rename',{name:'测试'}),/已被群内其他成员使用/);
+  await assert.rejects(f.call('B','circle_rename',{name:'   '}),/请提供新的群内名称/);
+  await assert.rejects(f.call('B','circle_rename',{name:'a b'}),/别名限/);
+  await assert.rejects(f.call('D','circle_rename',{name:'x'}),/本轮不允许此交流群操作/);
+});

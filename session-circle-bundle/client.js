@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       idle:'空闲',running:'运行中',unknown:'未知',recent:'最近问答',emptyHistory:'还没有问答。',
       from:'来自',to:'问',saved:'交流群已更新。',deleted:'交流群已删除。',joined:'已加入交流群。',left:'已移出成员。',
       copied:'邀请码已复制。',copyFail:'请手动复制邀请码：',backendOld:'请完整重启 DSH 以加载新版交流群服务。',
-      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',openSession:'打开会话',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',archived:'已归档',removed:'已移出成员。',
+      noCommand:'管理命令不可用；请重启 DSH 后再刷新页面。',leaveMember:'移出',openSession:'打开会话',renameMember:'重命名',saveMember:'保存',renamed:'名称已更新。',pencilHint:'重命名群内名称',askLeaveMember:'移出后，与该成员相关的待答问题将取消，无法恢复。',archived:'已归档',removed:'已移出成员。',
       hiddenMembers:'另有 %n 个成员已归档或不可用，暂时收不到消息。',
       pickCircle:'把它加入交流群',already:'这个会话已在交流群中。',missing:'这个会话已归档、已删除或不可用。',
       menuJoin:'加入交流群',menuTarget:'目标会话',choose:'选择交流群',roomHelp:'新建为空群，不会移动任何会话。',
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       idle:'Idle',running:'Running',unknown:'Unknown',recent:'Recent questions',emptyHistory:'No questions yet.',
       from:'From',to:'To',saved:'Group updated.',deleted:'Group deleted.',joined:'Joined the group.',left:'Member removed.',
       copied:'Invite code copied.',copyFail:'Copy this code manually: ',backendOld:'Restart DSH to load the updated group service.',
-      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',openSession:'Open session',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',archived:'Archived',removed:'Member removed.',
+      noCommand:'Command unavailable. Restart DSH and refresh.',leaveMember:'Remove',openSession:'Open session',renameMember:'Rename',saveMember:'Save',renamed:'Name updated.',pencilHint:'Rename in group',askLeaveMember:'Removing this member cancels their open questions. This cannot be undone.',archived:'Archived',removed:'Member removed.',
       hiddenMembers:'%n member(s) are archived or unavailable and cannot receive messages.',
       pickCircle:'Add it to a group',already:'This session is already in a group.',missing:'This session is archived, deleted, or unavailable.',
       menuJoin:'Join a group',menuTarget:'Session',choose:'Choose a group',roomHelp:'New groups start empty; no session is moved.',
@@ -124,6 +124,10 @@ window.__ModuleLoader__.load({
   background:color-mix(in oklab,var(--dsc-accent,var(--dsw-alias-brand-primary)) 16%,var(--dsw-alias-bg-layer-2));
   border:1px solid color-mix(in oklab,var(--dsc-accent,var(--dsw-alias-brand-primary)) 38%,var(--dsw-alias-border-l1))}
 .dsc-id{display:grid;gap:2px;min-width:0;flex:1}
+.dsc-alias{display:flex;align-items:center;gap:6px;min-width:0}
+.dsc-alias strong{overflow-wrap:anywhere}
+.dsc-icon{display:inline-grid;place-items:center;padding:3px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);opacity:.65}
+.dsc-icon:hover:not(:disabled){opacity:1;background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-brand-primary)}
 .dsc-id strong{font-size:.98em}
 .dsc-id small{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dsc-badge{display:inline-flex;align-items:center;gap:6px;font-size:.78em;padding:2px 9px;border-radius:999px;
@@ -213,6 +217,7 @@ window.__ModuleLoader__.load({
         const [roomId,setRoom]=R.useState('');
         const [mode,setMode]=R.useState('');
         const [draft,D]=R.useState('');
+        const [memberDraft,MD]=R.useState('');
         const lock=R.useRef(false), alive=R.useRef(false), toastSeq=R.useRef(0);
         const say=R.useCallback((text,kind='good')=>{if(alive.current)T({text,kind,id:++toastSeq.current});},[]);
         R.useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -290,6 +295,21 @@ window.__ModuleLoader__.load({
             if(guided)C(v.code); else S('');
             resetForms();
             say(t('saved'));
+            refresh();
+          }catch(err){say(err.message,'bad');}
+          finally{lock.current=false;if(alive.current)B(false);}
+        }
+
+        async function renameMember(member){
+          if(!room||lock.current)return;
+          const name=memberDraft.normalize('NFC').trim();
+          if(!name||[...name].length>24)return;
+          lock.current=true;B(true);
+          try{
+            await post({action:'rename-member',member:member.id,name});
+            if(!alive.current)return;
+            setMode('');S('');
+            say(t('renamed'));
             refresh();
           }catch(err){say(err.message,'bad');}
           finally{lock.current=false;if(alive.current)B(false);}
@@ -452,7 +472,15 @@ window.__ModuleLoader__.load({
           return h('li',{key:x.id,className:'dsc-member'},
             h('div',{className:'dsc-member-main'},
               h('span',{className:'dsc-avatar','aria-hidden':true,style:{'--dsc-accent':accentOf(room.code)}},(x.name||'?').slice(0,1)),
-              h('div',{className:'dsc-id'},h('strong',null,x.name),h('small',null,pretty(x))),
+              h('div',{className:'dsc-id'},
+                h('span',{className:'dsc-alias'},
+                  h('strong',null,x.name),
+                  h('button',{type:'button',className:'dsc-icon',title:t('pencilHint'),'aria-label':`${t('pencilHint')} ${x.name}`,disabled:busy,
+                    onClick:()=>{S(x.id);MD(x.name);setMode(mode==='rename-member'&&selected===x.id?'':'rename-member');}},
+                    h('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:2,'aria-hidden':true},
+                      h('path',{d:'M4 20h4l10-10-4-4L4 16v4z'}),
+                      h('path',{d:'M14 6l4 4'})))),
+                h('small',null,pretty(x))),
               x.archived
                 ? h('span',{className:'dsc-badge'},t('archived'))
                 : h('span',{className:'dsc-badge '+(x.status==='running'?'busy':'')},t(['running','idle'].includes(x.status)?x.status:'unknown')),
@@ -460,6 +488,12 @@ window.__ModuleLoader__.load({
                 !x.archived&&h('button',{type:'button',disabled:busy,onClick:()=>openSession(x.id)},t('openSession')),
                 !x.archived&&h('button',{type:'button','aria-expanded':inspecting,disabled:busy,onClick:()=>{S(x.id);setMode(inspecting?'':'member');}},t('recent')),
                 h('button',{type:'button',disabled:busy,onClick:()=>{S(x.id);setMode('remove');}},t('leaveMember')))),
+            mode==='rename-member'&&selected===x.id&&h('div',{className:'dsc-form'},
+              h('p',{className:'dsc-note'},`${x.name} →`),
+              h('input',{autoFocus:true,value:memberDraft,maxLength:24,'aria-label':t('renameMember'),disabled:busy,onChange:e=>MD(e.target.value)}),
+              act(
+                h('button',{type:'button',className:'dsc-primary',disabled:busy||!memberDraft.trim(),onClick:()=>renameMember(x)},t('saveMember')),
+                h('button',{type:'button',disabled:busy,onClick:()=>setMode('')},t('cancel')))),
             inspecting&&renderHistory(x),
             removing&&h('div',{className:'dsc-form'},
               h('p',{className:'dsc-warn'},`${x.name}：${t('askLeaveMember')}`),
