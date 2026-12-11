@@ -1,7 +1,7 @@
 {
-  "name":"@local/dsh-session-circle", "version":"1.3.0", "type":"module", "private":true,
-  "description":"Manage session circles from the global dashboard and exchange directed questions and replies.",
+  "name":"@local/dsh-session-circle", "version":"1.8.0", "type":"module", "private":true,
+  "description":"Manage session groups from a dashboard and exchange questions, tasks, and replies between sessions.",
   "exports":{".":"./index.js","./client":"./client.js","./locale/*.json":"./locale/*.json","./icon":"./icon.svg"},
-  "files":["index.js","circle.js","dashboard.js","client.js","circle.test.mjs","dashboard.test.mjs","rooms.test.mjs","README.md","cordis.patch.yml","locale","icon.svg"],
+  "files":["index.js","circle.js","store.js","dashboard.js","client.js","circle.test.mjs","dashboard.test.mjs","rooms.test.mjs","persist.test.mjs","README.md","cordis.patch.yml","locale","icon.svg"],
   "dsh":{"bundle":{"patch":"./cordis.patch.yml"},"client":{"platform":"web","immediately":true,"inject":["@deepseek-ai/dsh-api-remotes","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-layout","@deepseek-ai/dsh-client-ui-sidebar","@deepseek-ai/dsh-client-ui-context-menu","@deepseek-ai/dsh-client-ui-workspace"]}}
 }
