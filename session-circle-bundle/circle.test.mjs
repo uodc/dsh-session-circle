@@ -172,12 +172,15 @@ test('a session that has never joined can use the invite code it was given',asyn
   assert.match(joined,/已作为「成员/);
   assert.match(joined,/加入交流群/);
   assert.equal(f.agents.get('D').queue.length,0);
-  // Already grouped: joining another code moves the session in one step.
-  const switched=await f.call('D','circle_join',{code:codeB,name:'新人'});
-  assert.match(switched,/加入交流群/);
+  // Same code again: say it is already in this group.
+  await assert.rejects(f.call('D','circle_join',{code:codeA}),/已在此群内/);
+  // A different code must not silently move the session.
+  await assert.rejects(f.call('D','circle_join',{code:codeB,name:'新人'}),/已加入其他交流群「/);
+  await assert.rejects(f.call('D','circle_join',{code:codeB}),/\/circle switch/);
   const roster=await f.call('D','circle_members',{});
-  assert.match(roster,/名字是「新人」/);
+  assert.match(roster,/名字是「成员/);
   assert.match(roster,/邀请码/);
+  assert.match(roster,/群B|群A/);
   await assert.rejects(f.call('D','circle_join',{code:'not-a-code',name:'x'}),/18 位十六进制/);
-    await assert.rejects(f.call('D','circle_join',{code:'aaaaaaaaaaaaaaaaaa',name:'x'}),/邀请码无效/);
+    await assert.rejects(f.call('C','circle_join',{code:'aaaaaaaaaaaaaaaaaa',name:'x'}),/邀请码无效/);
 });

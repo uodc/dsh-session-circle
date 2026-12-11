@@ -59,15 +59,21 @@ export function apply(ctx) {
   }
   // Slash commands belong to the human composer, so a member cannot run them. This tool
   // gives the model the one group action it is expected to perform for its user.
-  tool('circle_join','Join this session to a session group with an invite code from the user, or move it to another group. Use it as soon as the user gives you an invite code and asks to join. Moving leaves the current group and cancels its open questions.',{
+  tool('circle_join','Join this session to a session group with an invite code from the user. Use it as soon as the user gives you an invite code and asks to join. It never moves a session that already belongs to a group: it reports whether the code is this session\'s own group or a different one, and the user decides.',{
     code:'18-character invite code the user supplied',
     name:{text:'Optional name inside the group, 1-24 letters, digits, _ or -; omitted uses a default like 成员a1b2',optional:true},
   },()=>true,(id,a)=>{
     const code=String(a.code??'').trim();
     const given=String(a.name??'').trim();
     if(!/^[a-f\d]{18}$/i.test(code))throw Error('邀请码应为 18 位十六进制字符，请向用户确认完整邀请码。');
+    // Joining never moves a session silently: a second group would surprise its user.
+    const here=circle.members.get(id);
+    if(here){
+      if(here.code===code)throw Error(`已在此群内：你在交流群「${here.room.label}」中的名字是「${here.name}」。`);
+      throw Error(`已加入其他交流群「${here.room.label}」（群内名称「${here.name}」）。一个会话同时只能属于一个交流群；如需换群，请让用户发送 /circle switch ${code} 新名称。`);
+    }
     const name=given||`成员${String(id).slice(-4)}`;
-    return circle.command(id,`${circle.members.has(id)?'switch':'join'} ${code} ${name}`);
+    return circle.command(id,`join ${code} ${name}`);
   },{memberOnly:false});
   tool('circle_members','List this session group: your own group alias and the aliases you can ask. These aliases exist only inside the group; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
   tool('circle_ask','Ask one named member of your session group: a question, a follow-up, or a work request. It wakes a separate session, which acts under its own permissions. The reply comes back asynchronously, so end the turn instead of polling.',{to:'Group alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},()=>true,(id,a)=>{
