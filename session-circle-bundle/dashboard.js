@@ -44,8 +44,10 @@ export function installDashboard(ctx, circle) {
     if(Number(req.headers['content-length'])>4096)return fail(413,'内容过长。');
     let args;
     try{const chunks=[];let bytes=0;for await(const chunk of req){const b=Buffer.from(chunk);if((bytes+=b.length)>4096)return fail(413,'内容过长。');chunks.push(b);}args=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return fail(400,'请求不是有效 JSON。');}
-    if(!args||!['create','rename'].includes(args.action)||typeof args.name!=='string')return fail(400,'圈名或操作无效。');
-    try{answer(200,args.action==='create'?circle.createRoom(args.name):circle.renameRoom(args.code,args.name));}catch(e){fail(e.status||500,e.status?e.message:'未能更新协作圈。');}
+    if(!args||!['create','rename','delete'].includes(args.action))return fail(400,'圈名或操作无效。');
+    if(args.action==='delete'){if(typeof args.code!=='string')return fail(400,'缺少要删除的协作群。');try{answer(200,circle.deleteRoom(args.code));}catch(e){fail(e.status||500,e.status?e.message:'未能删除协作群。');}return;}
+    if(typeof args.name!=='string')return fail(400,'圈名或操作无效。');
+    try{answer(200,args.action==='create'?circle.createRoom(args.name):circle.renameRoom(args.code,args.name));}catch(e){fail(e.status||500,e.status?e.message:'未能更新交流群。');}
   }}));
   ctx.effect(() => ctx.webServer.register({kind:'exact', path, resource:async (req, peer)=>{
     const admission = peer ? {peer} : ctx.connection.admit({headers:req.headers});

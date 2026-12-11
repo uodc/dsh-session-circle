@@ -33,3 +33,25 @@ test('mutations reject unauthorized, cross-origin, invalid and oversized request
     circle.rooms.clear();
   }
 });
+
+test('deleting a circle drops its members and pending questions and survives a reload',async()=>{
+  const {circle:c,post}=setup();
+  const {body:room}=await post({action:'create',name:'待删除'});
+  c.lookup=()=>({followup(){},inbox:{remove(){}}});
+  c.command('one',`join ${room.code} 一`);
+  c.command('two',`join ${room.code} 二`);
+  c.ask('one','二','会被取消');
+  assert.equal(c.pending.size,1);
+  const del=await post({action:'delete',code:room.code});
+  assert.equal(del.status,200);
+  assert.deepEqual(del.body,{code:room.code});
+  assert.deepEqual(c.listRooms(),[]);
+  assert.equal(c.members.size,0);
+  assert.equal(c.pending.size,0);
+  assert.throws(()=>c.command('one','status'),/尚未加入/);
+  assert.equal((await post({action:'delete',code:room.code})).status,404);
+  assert.equal((await post({action:'delete'})).status,400);
+  c.command('three','create 三');
+  const kept=c.member('three').code;
+  assert.deepEqual(c.listRooms().map(r=>r.code),[kept]);
+});

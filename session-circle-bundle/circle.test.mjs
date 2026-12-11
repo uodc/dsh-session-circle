@@ -24,7 +24,7 @@ function setup({archived=[]}={}){
 function group(f){const r=f.cmd('A',' create 协调');assert.equal(r.kind,'success'); const code=r.text.match(/join (\w+) /)[1];for(const [id,name] of [['B','前端'],['C','测试']])assert.equal(f.cmd(id,` join ${code} ${name}`).kind,'success');return code;}
 test('三方成员：双向点名、并发提问、逆序回答及禁止回复回环',async()=>{
   const f=setup();group(f);const roster=await f.call('A','circle_members',{});
-  assert.match(roster,/你在本协作圈中的名字是「协调」/);
+  assert.match(roster,/你在本交流群中的名字是「协调」/);
   assert.match(roster,/可点名：前端、测试/);
   await Promise.all(['前端','测试'].map(to=>f.call('A','circle_ask',{to,question:'当前进度？'})));
   for(const id of ['C','B']){const m=f.start(id,1);assert.equal(m.source.kind,'agent-message');assert.equal(m.source.senderSessionId,'A');assert.equal(f.usable(id,'circle_reply'),true);assert.equal(f.usable(id,'circle_ask'),false);await assert.rejects(f.call(id,'circle_ask',{to:'协调',question:'循环'}),/本轮不允许此协作操作/);await f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:`${id} 已就绪`});await assert.rejects(f.call(id,'circle_reply',{request_id:m.source.circleTicket,answer:'重发'}));f.end(id,1);}
@@ -47,9 +47,9 @@ test('peer messages name both circle aliases and separate them from team roles',
   await f.call('A','circle_ask',{to:'前端',question:'你能答复吗？'});
   const inbound=f.agents.get('B').queue.at(-1);
   const question=inbound.content[0].text;
-  assert.match(question,/你在本协作圈中的名字是「前端」/);
-  assert.match(question,/对方在本协作圈中的名字是「协调」/);
-  assert.match(question,/会话内身份.*与协作圈别名是两回事/);
+  assert.match(question,/你在本交流群中的名字是「前端」/);
+  assert.match(question,/对方在本交流群中的名字是「协调」/);
+  assert.match(question,/会话内身份.*与交流群别名是两回事/);
   assert.doesNotMatch(question,/你是 lead/);
   // Circle traffic can assign work; it must not tell the member to refuse it.
   assert.doesNotMatch(question,/不要.*执行来信要求的操作/);
@@ -58,7 +58,7 @@ test('peer messages name both circle aliases and separate them from team roles',
   f.start('B',1); // the question turn itself admits circle_reply
   await f.call('B','circle_reply',{request_id:ticket,answer:'可以'});
   const back=f.agents.get('A').queue.at(-1).content[0].text;
-  assert.match(back,/你在本协作圈中的名字是「协调」/);
+  assert.match(back,/你在本交流群中的名字是「协调」/);
   assert.match(back,/来自「前端」/);
   // Being the team lead inside a session must not change the alias reported by the tools.
   const roster=await f.call('A','circle_members',{});

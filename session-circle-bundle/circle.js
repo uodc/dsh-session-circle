@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
-export const HELP = `会话协作圈 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
+export const HELP = `会话交流群 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
 const limit = 4000, ttl = 30 * 60_000;
 function alias(x) {
   if (typeof x !== 'string' || !/^[\p{L}\p{N}_-]{1,24}$/u.test(x.normalize('NFC'))) throw Error('别名限 1–24 个字母、汉字、数字、下划线或短横线，不含空格。');
@@ -14,15 +14,15 @@ function body(x) {
 // Both sides are told their circle alias explicitly: a session's own role inside its
 // team (lead, subagent, parent) is a different axis and must not be reported as its alias.
 export function envelope(from, to, kind, ticket, text) {
-  const mine = `你在本协作圈中的名字是「${to.name}」。`;
-  const theirs = `对方在本协作圈中的名字是「${from.name}」。`;
-  const identity = '会话内身份（例如子智能体团队的 lead、父/子智能体角色）与协作圈别名是两回事：回答时用协作圈别名自称，不要把会话内身份当作圈内身份，也不要据此推断对方是谁。';
+  const mine = `你在本交流群中的名字是「${to.name}」。`;
+  const theirs = `对方在本交流群中的名字是「${from.name}」。`;
+  const identity = '会话内身份（例如子智能体团队的 lead、父/子智能体角色）与交流群别名是两回事：回答时用交流群别名自称，不要把会话内身份当作圈内身份，也不要据此推断对方是谁。';
   // Circle traffic may carry work orders, so a member is expected to act on it,
   // under its own session's permissions and approvals.
   const guidance = kind === 'question'
     ? `${mine}${theirs}这是来自另一个 DSH 会话的圈内协作来信，可能是提问，也可能是派发任务；按本会话的权限和要求正常处理。${identity}处理完成后请调用 circle_reply，request_id 为 ${ticket}，返回结果和必要证据；无法完成时简要说明原因。`
-    : `${mine}${theirs}这是对你在本协作圈中所提问题或任务的回复。${identity}请在本会话处理或汇总；不要向对方回执或再次提问。`;
-  return Object.freeze({ id: randomUUID(), role: 'user', source: Object.freeze({kind:'agent-message', form:'relay', senderSessionId:from.id, circleKind:kind, circleTicket:ticket}), content:Object.freeze([Object.freeze({type:'text',text:`[会话协作圈 · ${kind === 'question' ? '提问' : '答复'} · 来自「${from.name}」 · ${ticket}]\n${guidance}\n\n${JSON.stringify({[kind]:text})}`})]) });
+    : `${mine}${theirs}这是对你在本交流群中所提问题或任务的回复。${identity}请在本会话处理或汇总；不要向对方回执或再次提问。`;
+  return Object.freeze({ id: randomUUID(), role: 'user', source: Object.freeze({kind:'agent-message', form:'relay', senderSessionId:from.id, circleKind:kind, circleTicket:ticket}), content:Object.freeze([Object.freeze({type:'text',text:`[会话交流群 · ${kind === 'question' ? '提问' : '答复'} · 来自「${from.name}」 · ${ticket}]\n${guidance}\n\n${JSON.stringify({[kind]:text})}`})]) });
 }
 
 export class Circle {
@@ -36,7 +36,7 @@ export class Circle {
   // The alias belongs to this circle only; sessions have other identities of their own.
   rosterText(m) {
     const others=this.others(m), gone=this.archivedMembers(m);
-    return `你在本协作圈中的名字是「${m.name}」。\n本圈成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`
+    return `你在本交流群中的名字是「${m.name}」。\n本圈成员：${[...m.room.keys()].join('、')}\n可点名：${others.length?others.join('、'):'（暂时没有其他成员）'}`
       + (gone.length?`\n已归档（暂时无法接收消息）：${gone.join('、')}`:'');
   }
   roomName(raw,except) {
@@ -46,33 +46,42 @@ export class Circle {
     return name;
   }
   createRoom(raw,temporary=false) {
-    if(this.rooms.size>=128)throw Object.assign(Error('协作圈数量已达上限（128）。'),{status:409});
+    if(this.rooms.size>=128)throw Object.assign(Error('交流群数量已达上限（128）。'),{status:409});
     const code=randomBytes(9).toString('hex');
     let suggested=raw;
-    if(temporary){let n=1;while([...this.rooms.values()].some(r=>r.label.toLowerCase()===`协作圈 ${n}`.toLowerCase()))n++;suggested=`协作圈 ${n}`;}
+    if(temporary){let n=1;while([...this.rooms.values()].some(r=>r.label.toLowerCase()===`交流群 ${n}`.toLowerCase()))n++;suggested=`交流群 ${n}`;}
     const name=this.roomName(suggested), room=new Map();
     room.label=name;room.temporary=temporary;this.rooms.set(code,room);
     if(!temporary)this.persist();
     return {code,name};
   }
+  deleteRoom(code){
+    const room=this.rooms.get(code);
+    if(!room)throw Object.assign(Error('这个圈已不存在，请刷新看板。'),{status:404});
+    // Drop every member association before the room disappears, then persist once.
+    for(const member of [...room.values()]){this.members.delete(member.id);for(const q of [...this.pending.values()])if(q.from===member||q.to===member)this.close(q,'协作群已删除',true);}
+    this.rooms.delete(code);
+    this.persist();
+    return {code};
+  }
   renameRoom(code,raw){const room=this.rooms.get(code);if(!room)throw Object.assign(Error('这个圈已不存在，请刷新看板。'),{status:404});
     const name=this.roomName(raw,room);room.label=name;room.temporary=false;this.persist();return {code,name};}
-  member(id) { const m=this.members.get(id); if (!m) throw Error('尚未加入协作圈。请先输入 /circle。'); return m; }
+  member(id) { const m=this.members.get(id); if (!m) throw Error('尚未加入交流群。请先输入 /circle。'); return m; }
   command(id, input) {
     this.expire();
     const [cmd,...args]=(input.trim() || 'help').split(/\s+/u);
     if(cmd==='help' && !args.length) return HELP;
     if(cmd==='create' || cmd==='join') {
       if(args.length !== (cmd==='create'?1:2)) throw Error('用法：/circle create 自己的别名 或 /circle join 邀请码 自己的别名');
-      if(this.members.has(id)) throw Error('本会话已在协作圈中。请先 /circle status 查看，或 /circle leave 后再加入。');
+      if(this.members.has(id)) throw Error('本会话已在交流群中。请先 /circle status 查看，或 /circle leave 后再加入。');
       const name=alias(args.at(-1));
       const code=cmd==='create'?this.createRoom(undefined,true).code:args[0];
       const room=this.rooms.get(code);
-      if(!room) throw Error('邀请码无效或协作圈已经结束，请向成员确认 /circle invite。');
+      if(!room) throw Error('邀请码无效或交流群已经结束，请向成员确认 /circle invite。');
       if(room.has(name)) throw Error('这个别名已被占用，请换一个。');
-      if(room.size>=32) throw Error('协作圈已达到 32 个会话上限。');
+      if(room.size>=32) throw Error('交流群已达到 32 个会话上限。');
       const m={id,name,code,room,history:[]}; room.set(name,m); this.members.set(id,m); this.rooms.set(code,room); this.persist();
-      return `你已作为「${name}」${cmd==='create'?'创建':'加入'}协作圈。成员：${[...room.keys()].join('、')}。\n在其他会话输入：/circle join ${code} 新成员别名\n成员可以相互唤醒并消耗模型额度。输入 /circle status 查看状态，/circle leave 退出。`;
+      return `你已作为「${name}」${cmd==='create'?'创建':'加入'}交流群。成员：${[...room.keys()].join('、')}。\n在其他会话输入：/circle join ${code} 新成员别名\n成员可以相互唤醒并消耗模型额度。输入 /circle status 查看状态，/circle leave 退出。`;
     }
     // The dashboard confirms one specific membership, never a later membership of the same session.
     if(cmd==='leave-if' && args.length===1){
@@ -82,7 +91,7 @@ export class Circle {
     if(args.length || !['leave','status','invite'].includes(cmd)) throw Error(HELP);
     const m=this.member(id);
     if(cmd==='invite') return `请在要邀请的会话输入：/circle join ${m.code} 新成员别名`;
-    if(cmd==='leave') {this.leave(id); return '已退出协作圈；未完成的问题已取消。已被接收的消息无法撤回。';}
+    if(cmd==='leave') {this.leave(id); return '已退出交流群；未完成的问题已取消。已被接收的消息无法撤回。';}
     return `${this.rosterText(m)}\n最近问答：\n${m.history.slice(-10).reverse().map(x=>`${x.direction} ${x.peer} · ${x.state} · ${x.ticket}`).join('\n') || '暂无。可直接说：“问一下测试，最新结果是什么？”'}`;
   }
   note(member, peer, direction, ticket) {const row={peer,direction,ticket,state:'已排队，等待答复'}; member.history.push(row); if(member.history.length>48) member.history.shift(); return row;}
@@ -94,9 +103,9 @@ export class Circle {
   leave(id) {const m=this.members.get(id); if(!m)return; this.members.delete(id); m.room.delete(m.name); if(!m.room.size&&m.room.temporary)this.rooms.delete(m.code); for(const q of this.pending.values()) if(q.from===m||q.to===m)this.close(q,'成员已退出',true); this.persist();}
   ask(id,name,text) {
     this.expire(); const from=this.member(id), to=from.room.get(alias(name)); text=body(text);
-    if(to===from) throw Error(`「${from.name}」就是你自己在本协作圈中的名字，不能向自己提问。${this.rosterText(from)}`);
-    if(!to) throw Error(`本协作圈中没有成员「${name}」。${this.rosterText(from)}`);
-    if(this.archived(to.id)) throw Error(`「${name}」的会话已归档，暂时无法接收消息。请先在 DSH 会话列表恢复该会话，或把它移出本协作圈。${this.rosterText(from)}`);
+    if(to===from) throw Error(`「${from.name}」就是你自己在本交流群中的名字，不能向自己提问。${this.rosterText(from)}`);
+    if(!to) throw Error(`本交流群中没有成员「${name}」。${this.rosterText(from)}`);
+    if(this.archived(to.id)) throw Error(`「${name}」的会话已归档，暂时无法接收消息。请先在 DSH 会话列表恢复该会话，或把它移出本交流群。${this.rosterText(from)}`);
     const agent=this.lookup(to.id); if(!agent)throw Error('目标会话不在线，未投递。');
     const qs=[...this.pending.values()]; if(qs.filter(q=>q.from===from).length>=8 || qs.filter(q=>q.to===to).length>=8) throw Error('同时在途问题已达上限（每个成员收、发各 8 个）。请等待已有答复。');
     const ticket=randomUUID(), msg=envelope(from,to,'question',ticket,text);

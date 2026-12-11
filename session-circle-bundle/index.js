@@ -36,7 +36,7 @@ export function apply(ctx) {
   });
   ctx.on('agent/disposed',({agent})=>{active.delete(agent.id);});
   ctx.effect(()=>()=>{circle.dispose();active.clear();});
-  ctx.effect(()=>ctx.commands.register({name:'circle',description:'会话协作圈：创建、邀请、查看或退出多会话问答组',input:{hint:'create 别名 | join 邀请码 别名 | status | invite | leave'},recordInput:false,
+  ctx.effect(()=>ctx.commands.register({name:'circle',description:'会话交流群：创建、邀请、查看或退出多会话问答组',input:{hint:'create 别名 | join 邀请码 别名 | status | invite | leave'},recordInput:false,
     handler:({agent,rawInput})=>{try{return {kind:'success',text:circle.command(agent.id,rawInput)};} catch(e){return {kind:'error',text:e.message};}}
   }));
   function tool(name,description,fields,available,run) {
