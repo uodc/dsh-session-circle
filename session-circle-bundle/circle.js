@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
-export const HELP = `会话协作圈 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；重启 DSH 后需要重新组队。`;
+export const HELP = `会话协作圈 · 不共享聊天记录，只发送点名的问题和答复。\n1. 在第一个会话输入 /circle create 协调\n2. 在其他会话输入 /circle join 邀请码 别名，例如使用「前端」「测试」\n3. 在任一成员会话直接说：“分别问前端和测试，发布还有哪些阻碍？收到答复后汇总。”\n/circle status 查看成员和最近问答状态；/circle invite 再看邀请码；/circle leave 退出。\n来信会唤醒模型并使用接收会话的额度。仅邀请可信会话；圈与成员会跨重启保留，进行中的问答不会。`;
 const limit = 4000, ttl = 30 * 60_000;
 function alias(x) {
   if (typeof x !== 'string' || !/^[\p{L}\p{N}_-]{1,24}$/u.test(x.normalize('NFC'))) throw Error('别名限 1–24 个字母、汉字、数字、下划线或短横线，不含空格。');
