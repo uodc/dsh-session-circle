@@ -158,3 +158,26 @@ test('joining while already grouped names the current group and switch moves in 
     assert.doesNotMatch(roster,/可点名：[^\n]*协调/);
   });
 });
+
+test('a session that has never joined can use the invite code it was given',async()=>{
+  const f=setup();
+  const made=f.cmd('A','create 群A');
+  const codeA=made.text.match(/join (\w+) /)[1];
+  const madeB=f.cmd('B','create 群B');
+  const codeB=madeB.text.match(/join (\w+) /)[1];
+  // The tool is offered before joining, and needs no alias.
+  assert.equal(f.usable('D','circle_join'),true);
+  assert.equal(f.usable('D','circle_ask'),false);
+  const joined=await f.call('D','circle_join',{code:codeA});
+  assert.match(joined,/已作为「成员/);
+  assert.match(joined,/加入交流群/);
+  assert.equal(f.agents.get('D').queue.length,0);
+  // Already grouped: joining another code moves the session in one step.
+  const switched=await f.call('D','circle_join',{code:codeB,name:'新人'});
+  assert.match(switched,/加入交流群/);
+  const roster=await f.call('D','circle_members',{});
+  assert.match(roster,/名字是「新人」/);
+  assert.match(roster,/邀请码/);
+  await assert.rejects(f.call('D','circle_join',{code:'not-a-code',name:'x'}),/18 位十六进制/);
+    await assert.rejects(f.call('D','circle_join',{code:'aaaaaaaaaaaaaaaaaa',name:'x'}),/邀请码无效/);
+});

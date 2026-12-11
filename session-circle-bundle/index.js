@@ -39,13 +39,36 @@ export function apply(ctx) {
   ctx.effect(()=>ctx.commands.register({name:'circle',description:'会话交流群：创建、邀请、查看或退出多会话问答组',input:{hint:'create 别名 | join 邀请码 别名 | status | invite | leave'},recordInput:false,
     handler:({agent,rawInput})=>{try{return {kind:'success',text:circle.command(agent.id,rawInput)};} catch(e){return {kind:'error',text:e.message};}}
   }));
-  function tool(name,description,fields,available,run) {
+  // Fields are `text` or `{text, optional}`; `memberOnly: false` makes a tool usable
+  // before the session has joined any group.
+  function tool(name,description,fields,available,run,{memberOnly=true}={}) {
+    const entries=Object.entries(fields);
+    const spec=Object.fromEntries(entries.map(([k,v])=>[k,{type:'string',description:typeof v==='string'?v:v.text}]));
+    const required=entries.filter(([,v])=>typeof v==='string'||!v.optional).map(([k])=>k);
     ctx.effect(()=>ctx.tools.register({name,description,
-      parameters:{type:'object',additionalProperties:false,properties:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,{type:'string',description:v}])),required:Object.keys(fields)},
+      parameters:{type:'object',additionalProperties:false,properties:spec,required},
       output:{schema:{type:'string'},render:(_,v)=>[{type:'text',text:v}]},
-      async execute(args,{agent,signal}) {signal.throwIfAborted();if(!agent||!circle.members.has(agent.id)||!available(agent.id))throw Error('本轮不允许此交流群操作。');return run(agent.id,args);}
-    },{when:({agent})=>circle.members.has(agent.id)&&available(agent.id)}));
+      async execute(args,{agent,signal}) {
+        signal.throwIfAborted();
+        if(!agent)throw Error('本轮不允许此交流群操作。');
+        if(memberOnly&&!circle.members.has(agent.id))throw Error('本轮不允许此交流群操作。');
+        if(!available(agent.id))throw Error('本轮不允许此交流群操作。');
+        return run(agent.id,args);
+      }
+    },{when:({agent})=>agent!==undefined&&(!memberOnly||circle.members.has(agent.id))&&available(agent.id)}));
   }
+  // Slash commands belong to the human composer, so a member cannot run them. This tool
+  // gives the model the one group action it is expected to perform for its user.
+  tool('circle_join','Join this session to a session group with an invite code from the user, or move it to another group. Use it as soon as the user gives you an invite code and asks to join. Moving leaves the current group and cancels its open questions.',{
+    code:'18-character invite code the user supplied',
+    name:{text:'Optional name inside the group, 1-24 letters, digits, _ or -; omitted uses a default like 成员a1b2',optional:true},
+  },()=>true,(id,a)=>{
+    const code=String(a.code??'').trim();
+    const given=String(a.name??'').trim();
+    if(!/^[a-f\d]{18}$/i.test(code))throw Error('邀请码应为 18 位十六进制字符，请向用户确认完整邀请码。');
+    const name=given||`成员${String(id).slice(-4)}`;
+    return circle.command(id,`${circle.members.has(id)?'switch':'join'} ${code} ${name}`);
+  },{memberOnly:false});
   tool('circle_members','List this session group: your own group alias and the aliases you can ask. These aliases exist only inside the group; they are not your session identity.',{},()=>true,id=>circle.rosterText(circle.member(id)));
   tool('circle_ask','Ask one named member of your session group: a question, a follow-up, or a work request. It wakes a separate session, which acts under its own permissions. The reply comes back asynchronously, so end the turn instead of polling.',{to:'Group alias of the recipient, copied from circle_members; never yourself',question:'Question, up to 4000 characters'},()=>true,(id,a)=>{
     const peer=active.get(id);
